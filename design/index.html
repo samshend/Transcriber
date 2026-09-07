@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Transcriber — сравнение дизайна</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e9ebec;color:#16191d;font:14px/1.5 system-ui,sans-serif}
+header{padding:16px 24px;background:#fff;border-bottom:1px solid #c3c8ce}h1{font-size:20px;margin:0 0 6px}p{margin:0;color:#5a626b}
+nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}button,select,a{font:inherit}button,select{padding:7px 12px;border:1px solid #c3c8ce;border-radius:3px;background:#fff;color:#16191d;cursor:pointer}
+button[aria-pressed=true]{background:#1f4e79;color:white;border-color:#1f4e79}a{color:#1f4e79}nav a{margin-left:8px}button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #7fb2e0;outline-offset:3px}
+main{display:grid;grid-template-columns:1fr;height:calc(100vh - 176px);min-height:650px}.pane{min-width:0;display:flex;flex-direction:column}.pane[hidden]{display:none}.label{padding:7px 24px;background:#f6f7f8;border-bottom:1px solid #dcdfe3;font-size:12px}iframe{width:100%;flex:1;border:0;min-height:600px}
+.both{grid-template-columns:1fr 1fr}.both .pane+.pane{border-left:2px solid #c3c8ce}@media(max-width:900px){.both{grid-template-columns:1fr}.both iframe{min-height:750px}header{padding:14px}}
+</style>
+<header><h1>Transcriber · Ledger</h1><p>Исходник и v2. Сохранены обе темы и все пять экранов. В v2 меньше технических деталей, больше контекста работы.</p>
+<nav aria-label="Сравнение"><button data-mode="original" aria-pressed="false">01 · Исходник</button><button data-mode="revised" aria-pressed="true">02 · Правки</button><button data-mode="both" aria-pressed="false">Рядом</button>
+<label for="screen">Экран:</label><select id="screen"><option value="1b">Библиотека</option><option value="1c">Расшифровка</option><option value="1d">Запись</option><option value="1e">Обработка</option><option value="1f">Настройки</option><option value="1a">Дизайн-система</option></select>
+<a id="original-link" href="01-original.html#1b" target="_blank" rel="noopener">Исходник ↗</a><a id="revised-link" href="02-revised.html#1b" target="_blank" rel="noopener">v2 ↗</a></nav>
+</header>
+<main><section class="pane" id="original" hidden><div class="label">01 · Без изменений</div><iframe title="Исходный дизайн" src="01-original.html#1b"></iframe></section><section class="pane" id="revised"><div class="label">02 · Фокус на работе · демонстрационные данные</div><iframe title="Доработанный дизайн" src="02-revised.html#1b"></iframe></section></main>
+<script>
+const panes=['original','revised'];
+document.querySelectorAll('[data-mode]').forEach(button=>button.addEventListener('click',()=>{
+  const mode=button.dataset.mode;
+  document.querySelector('main').classList.toggle('both',mode==='both');
+  for(const name of panes) document.getElementById(name).hidden=mode!=='both'&&mode!==name;
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+}));
+document.getElementById('screen').addEventListener('change',event=>{
+  for(const name of panes){
+    const url=(name==='original'?'01-original.html':'02-revised.html')+'#'+event.target.value;
+    document.querySelector('#'+name+' iframe').src=url;
+    document.getElementById(name+'-link').href=url;
+  }
+});
+</script>
+</html>
