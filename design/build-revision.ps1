@@ -51,7 +51,10 @@ Replace-Text 'Keeps names honest in depositions' 'Speaker labels still need chec
 # A numeric attribution threshold is not a useful everyday setting.
 $threshold = '(?s)<div><div style="[^"]*">Flag uncertain attribution</div>.*?Speaker labels still need checking</span></div>'
 if ([regex]::Matches($script:page,$threshold).Count -ne 2) { throw 'Expected two attribution settings' }
-$script:page = [regex]::Replace($script:page,$threshold,'<div style="grid-column:1 / -1;font:13px/1.6 system-ui"><b>Check participant names after transcription</b><br>Speaker labels are suggestions. Confirm who said what before quoting the conversation.</div>')
+$script:page = [regex]::Replace($script:page,$threshold, [System.Text.RegularExpressions.MatchEvaluator]{ param($m)
+    $ink = if ($m.Value.Contains('#E8EBED')) { '#E8EBED' } else { '#16191D' }
+    return '<div class="participant-review-help" style="grid-column:1 / -1;color:' + $ink + ';font:13px/1.6 system-ui"><b>Check participant names after transcription</b><br>Speaker labels are suggestions. Confirm who said what before quoting the conversation.</div>'
+})
 
 # Replace entire technical/assistant rails in both themes, preserving the surrounding layout.
 foreach ($theme in @('light','dark')) {
@@ -77,6 +80,7 @@ foreach ($theme in @('light','dark')) {
 <section style="margin-top:22px;padding-top:16px;border-top:1px solid $line"><b>Review before sharing</b><p style="margin:8px 0;color:$muted">Draft transcript. Check names, dates and any passage you intend to quote.</p><a href="#1c" style="color:$accent">1 highlighted passage · 13:19</a></section>
 <section style="margin-top:18px;padding-top:16px;border-top:1px solid $line"><b>Participants</b><p style="margin:8px 0">M. Reyes <span style="color:$muted">· Counsel</span><br>D. Arden <span style="color:$muted">· Client</span></p><span style="color:$muted;font-size:12px">Names shown are sample labels.</span></section>
 <section style="margin-top:18px;padding-top:16px;border-top:1px solid $line"><b>My notes</b><p style="margin:8px 0;color:$muted">Confirm the date mentioned at 13:19.</p><span style="font-size:12px;color:$muted">Example note · separate from the transcript</span></section>
+<section class="transcript-assistant" style="margin-top:18px;padding-top:16px;border-top:1px solid $line"><b>Ask this transcript</b><p style="margin:8px 0;padding:10px;border:1px solid $line;border-radius:3px">What did the client commit to, and by when?</p><div style="padding:10px;border-left:2px solid $accent;color:$muted">Mr Arden asked for the structure to be settled before the tenancy renewal in November. Counsel undertook to circulate a note of the three trustee decisions the following day.<div style="margin-top:8px;color:$accent;font-variant-numeric:tabular-nums">14:02 · 14:21</div></div><input aria-label="Ask this transcript — design preview" placeholder="Ask about this transcript…" disabled style="box-sizing:border-box;width:100%;margin-top:12px;padding:10px;background:$surface;color:$ink;border:1px solid $line;border-radius:3px;font:13px system-ui"><p style="font-size:12px;color:$muted;margin:8px 0 0">Example answer · planned feature. Check cited passages against the recording.</p></section>
 <details style="margin-top:22px;border-top:1px solid $line;padding-top:14px;color:$muted;font-size:12px"><summary style="cursor:pointer;color:$accent">Recording details</summary><p>Source: arden-2026-09-03.wav<br>Duration: 47:05<br>Microphone + call audio<br>Recognition: whisper.cpp large-v3-turbo<br>Processing: on this device</p><p>Sample metadata. A review history and source integrity checks require implementation.</p></details>
 </aside>
 "@
@@ -87,13 +91,18 @@ foreach ($theme in @('light','dark')) {
 $compute = '(?s)<div><div style="[^"]*">Compute</div>.*?Model files:.*?</span></div>'
 $computeMatches = [regex]::Matches($script:page,$compute)
 if ($computeMatches.Count -ne 2) { throw 'Expected two compute settings sections' }
-$script:page = [regex]::Replace($script:page,$compute,'<details style="grid-column:1 / -1;font-size:12px"><summary style="cursor:pointer">Advanced processing details</summary><p>Recognition engine: whisper.cpp. Acceleration is configured for this device. Technical logs belong here, away from everyday work.</p></details>')
+$script:page = [regex]::Replace($script:page,$compute, [System.Text.RegularExpressions.MatchEvaluator]{ param($m)
+    $dark = $m.Value.Contains('#E8EBED')
+    $ink = if ($dark) { '#E8EBED' } else { '#16191D' }
+    $accent = if ($dark) { '#7FB2E0' } else { '#1F4E79' }
+    return '<details class="advanced-processing" style="grid-column:1 / -1;color:' + $ink + ';font:13px/1.6 system-ui"><summary style="cursor:pointer;color:' + $accent + ';padding:6px 0">Advanced processing details</summary><p>Recognition engine: whisper.cpp. Acceleration is configured for this device. Technical logs belong here, away from everyday work.</p></details>'
+})
 
 # Editorial commentary describes the revised design, never the original unsupported promises.
 $notes = @(
 'The Ledger palette, compact borders and document typography are preserved. Monospaced text is reserved for timestamps and aligned numbers. Teal indicates local processing, not legal status or verified accuracy.',
 'The library answers: which matter, which conversation, when, and what needs checking? Model names leave the footer. The review marker is a proposed workflow; counts are examples until supported by stored review data.',
-'The transcript is the main workspace. Names and timestamps stay separate from spoken words. The right rail contains matter context, participants and personal notes; technical details are collapsed. Highlighting asks for an audio check without implying that a numeric confidence is a probability of truth. Playback is a timer simulation with a decorative waveform, not real audio.',
+'The transcript is the main workspace. Names and timestamps stay separate from spoken words. The right rail contains matter context, participants, personal notes and Ask this transcript with timestamp references. The assistant is a planned feature shown with an example answer, without model badges; technical details are collapsed. Highlighting asks for an audio check without implying that a numeric confidence is a probability of truth. Playback is a timer simulation with a decorative waveform, not real audio.',
 'Recording, paused and missing-call-audio states remain prominent. Keep the two source meters and clear stop/pause actions. A local recording indicator does not claim that the whole machine sent zero bytes.',
 'Progress describes the work being done in plain language. Keep the recording visible in its matter and allow cancellation. Do not display precise remaining time unless measured reliably.',
 'Quality settings describe the user tradeoff. Technical information is collapsed. Storage protection and sync status are unknown unless checked. Participant review is a proposed workflow, not a guarantee of correct attribution.'
