@@ -37,6 +37,13 @@ public sealed partial class LibraryViewModel : ObservableObject
     private LibrarySelection _selection = LibrarySelection.All;
 
     [ObservableProperty]
+    private string _searchQuery = string.Empty;
+
+    partial void OnSearchQueryChanged(string value) => ReloadItems();
+    public string LibraryCount => $"{Items.Count} recordings";
+    public bool IsLibraryEmpty => Items.Count == 0;
+
+    [ObservableProperty]
     private TranscriptItemViewModel? _selectedItem;
 
     [ObservableProperty]
@@ -71,8 +78,8 @@ public sealed partial class LibraryViewModel : ObservableObject
 
     public string SelectionTitle => Selection.Kind switch
     {
-        LibrarySelectionKind.All => "All Transcripts",
-        LibrarySelectionKind.Unsorted => "Unsorted",
+        LibrarySelectionKind.All => "All recordings",
+        LibrarySelectionKind.Unsorted => "Unfiled",
         _ => Store.Projects.FirstOrDefault(p => p.Id == Selection.ProjectId)?.Name ?? "Project",
     };
 
@@ -85,8 +92,8 @@ public sealed partial class LibraryViewModel : ObservableObject
         foreach (var project in Store.Projects) Projects.Add(project);
 
         Nav.Clear();
-        Nav.Add(new NavNode("All", "", LibrarySelection.All, AcceptsDrop: false, null));
-        Nav.Add(new NavNode("Unsorted", "", LibrarySelection.Unsorted, AcceptsDrop: true, null));
+        Nav.Add(new NavNode("All recordings", "", LibrarySelection.All, AcceptsDrop: false, null));
+        Nav.Add(new NavNode("Unfiled", "", LibrarySelection.Unsorted, AcceptsDrop: true, null));
         foreach (var project in Store.Projects)
         {
             Nav.Add(new NavNode(project.Name, "", LibrarySelection.Project(project.Id), AcceptsDrop: true, project.Id));
@@ -107,10 +114,15 @@ public sealed partial class LibraryViewModel : ObservableObject
         Items.Clear();
         foreach (var item in source)
         {
+            if (!string.IsNullOrWhiteSpace(SearchQuery)
+                && !item.Title.Contains(SearchQuery.Trim(), StringComparison.OrdinalIgnoreCase)
+                && !(ProjectName(item.ProjectId) ?? "Unfiled").Contains(SearchQuery.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
             Items.Add(new TranscriptItemViewModel(item, ProjectName(item.ProjectId)) { ShowBadges = showBadges });
         }
         SelectedItem = Items.FirstOrDefault(i => i.Id == previouslySelected);
         OnPropertyChanged(nameof(SelectionTitle));
+        OnPropertyChanged(nameof(LibraryCount));
+        OnPropertyChanged(nameof(IsLibraryEmpty));
     }
 
     // --- project actions -----------------------------------------------------------------
@@ -182,7 +194,8 @@ public sealed partial class LibraryViewModel : ObservableObject
         string? recordingWarning = null,
         IReadOnlyList<string>? tracks = null,
         int expectedSpeakers = -1,
-        string localSpeakerName = "You")
+        string localSpeakerName = "You",
+        bool reduceSpeakerEcho = true)
     {
         IsBusy = true;
         _processingCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -216,11 +229,17 @@ public sealed partial class LibraryViewModel : ObservableObject
                     Tracks = tracks ?? [],
                     ExpectedSpeakers = expectedSpeakers,
                     LocalSpeakerName = localSpeakerName,
+                    ReduceSpeakerEcho = reduceSpeakerEcho,
                     OutputDirectory = workDir,
                     LogPath = LastLogPath,
                 }, progress, cancellationToken)).ConfigureAwait(true);
 
-                Store.Ingest(outcome.MarkdownPath, audioPath: sourcePath, projectId: projectId);
+                var sourceFolder = Path.GetDirectoryName(sourcePath)!;
+                var retainedTracks = (tracks ?? []).Select(track => Path.Combine(sourceFolder, Path.GetFileName(track))).ToList();
+                var captureInfo = Path.Combine(sourceFolder, "capture.json");
+                if (retainedTracks.Count > 0 && File.Exists(captureInfo)) retainedTracks.Add(captureInfo);
+                Store.Ingest(outcome.MarkdownPath, audioPath: sourcePath, projectId: projectId,
+                    sourceTrackPaths: retainedTracks);
                 ReloadItems();
                 StatusMessage = $"Added “{Path.GetFileNameWithoutExtension(sourcePath)}”.";
                 ProcessingProgress = 100;
@@ -273,28 +292,28 @@ public sealed partial class LibraryViewModel : ObservableObject
         {
             case PipelineStage.Converting:
                 ProcessingProgress = 3;
-                ProcessingDetail = $"Step 1 of 4 · {message}";
+                ProcessingDetail = update.Message ?? "Preparing recording";
                 break;
             case PipelineStage.Transcribing:
                 ProcessingProgress = update.Fraction is { } transcription
                     ? 8 + transcription * 72
                     : 8;
-                ProcessingDetail = $"Step 2 of 4 · {message}";
+                ProcessingDetail = "Transcribing conversation";
                 break;
             case PipelineStage.Diarizing:
                 ProcessingProgress = 80 + (update.Fraction ?? 0) * 17;
-                ProcessingDetail = $"Step 3 of 4 · {message}";
+                ProcessingDetail = "Identifying participants";
                 break;
             case PipelineStage.Writing:
                 ProcessingProgress = 98;
-                ProcessingDetail = $"Step 4 of 4 · {message}";
+                ProcessingDetail = "Saving transcript";
                 break;
             case PipelineStage.Done:
                 ProcessingProgress = 100;
                 ProcessingDetail = "Complete";
                 break;
         }
-        StatusMessage = message;
+        StatusMessage = ProcessingDetail;
     }
 
 }

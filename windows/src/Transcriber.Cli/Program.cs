@@ -122,6 +122,8 @@ try
                 ? expectedSpeakers
                 : -1,
             LocalSpeakerName = Value("local-speaker") ?? "You",
+            ReduceSpeakerEcho = !arguments.ContainsKey("no-echo"),
+            LogPath = Value("log"),
         },
         progress);
 

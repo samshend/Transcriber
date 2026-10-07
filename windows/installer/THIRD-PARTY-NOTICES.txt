@@ -17,3 +17,6 @@ before any public or commercial redistribution.
 
 This package is for private evaluation. Model-weight licensing and complete attribution must be
 reviewed before broader distribution.
+
+SpeexDSP 1.2.1 (BSD) — https://www.speex.org/; MSYS2 UCRT x64 build.
+The full license is included in bin\SpeexDSP-LICENSE.txt.

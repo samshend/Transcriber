@@ -7,6 +7,7 @@ const read = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
 const island = (html, type) => JSON.parse(html.match(new RegExp('<script type="__bundler/' + type + '">([\\s\\S]*?)</script>'))[1]);
 const original = read('01-original.html'), revised = read('02-revised.html');
 const before = island(original, 'template'), after = island(revised, 'template');
+assert(!/\bmatters?\b/i.test(after), 'Revised design must use Project terminology');
 assert.equal(after, read('02-revised.source.html'));
 assert.deepEqual(island(original, 'manifest'), island(revised, 'manifest'));
 for (const id of ['1a', '1b', '1c', '1d', '1e', '1f']) assert(after.includes('id="' + id + '"'));

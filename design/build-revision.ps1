@@ -117,6 +117,13 @@ $script:page=[regex]::Replace($script:page,'(?s)<p class="dv-next">.*?</p>','<p 
 Replace-Text 'Settings — model, storage, diarization (privacy surface)' 'Settings — quality, storage, participants'
 $banner = '<div style="max-width:1240px;padding:16px 20px;margin-bottom:24px;background:#fff;border:1px solid #C3C8CE;border-left:3px solid #1F4E79;font:14px/1.6 system-ui;color:#16191D"><b>v2 · Work comes first</b><br>Same Ledger design, less technical noise. Matter context, checking the transcript and sharing are primary. Technical details are available on demand.<br><small>Design proposal · sample data · controls are illustrative except the simulated play timer and disclosure panels.</small></div>'
 Replace-Text '<div class="dv-opts">' ($banner + '<div class="dv-opts">')
+# Keep the existing product vocabulary, including the component's default navigation label.
+$script:page = [regex]::Replace($script:page, '\bMATTERS\b', 'PROJECTS')
+$script:page = [regex]::Replace($script:page, '\bMATTER\b', 'PROJECT')
+$script:page = [regex]::Replace($script:page, '\bMatters\b', 'Projects')
+$script:page = [regex]::Replace($script:page, '\bMatter\b', 'Project')
+$script:page = [regex]::Replace($script:page, '\bmatters\b', 'projects')
+$script:page = [regex]::Replace($script:page, '\bmatter\b', 'project')
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot '02-revised.source.html'),$script:page)
 $json = ConvertTo-Json -InputObject $script:page -Compress -Depth 10
 # Do not let embedded closing tags terminate the JSON script island.

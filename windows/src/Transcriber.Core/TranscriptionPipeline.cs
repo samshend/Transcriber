@@ -49,6 +49,7 @@ public sealed record TranscriptionRequest
     /// <summary>Name assigned to the isolated microphone track, when available.</summary>
     public string LocalSpeakerName { get; init; } = "You";
     public bool Diarize { get; init; } = true;
+    public bool ReduceSpeakerEcho { get; init; } = true;
     /// <summary>-1 asks clustering to infer the count; a positive value forces that count.</summary>
     public int ExpectedSpeakers { get; init; } = -1;
     public string? LogPath { get; init; }
@@ -214,7 +215,8 @@ public sealed class TranscriptionPipeline(ToolPaths tools)
                 DurationSeconds = duration,
                 Model = Path.GetFileNameWithoutExtension(tools.ModelPath).Replace("ggml-", string.Empty),
                 Language = language,
-                RecordingWarning = request.RecordingWarning,
+                RecordingWarning = string.Join(" ", new[] { request.RecordingWarning, dualTrack?.Warning }.Where(value => !string.IsNullOrWhiteSpace(value))),
+                EchoReduction = dualTrack?.EchoReduction,
                 Tracks = request.Tracks,
                 Speakers = speakers,
                 Attribution = attribution,
@@ -277,13 +279,18 @@ public sealed class TranscriptionPipeline(ToolPaths tools)
 
         var hybrid = request.ExpectedSpeakers != 2;
         if (hybrid && !tools.DiarizationAvailable) return null;
+        progress?.Report(new PipelineProgress(PipelineStage.Converting, null, "Checking and reducing speaker echo…"));
+        var echo = request.ReduceSpeakerEcho
+            ? await SpeakerEchoReduction.PrepareAsync(tools.FFmpeg, micPath, systemPath,
+                workDirectory, log.Write, cancellationToken).ConfigureAwait(false)
+            : new EchoReductionResult(micPath, "disabled");
         log.Write(hybrid
             ? $"STAGE hybrid_track_attribution expected={request.ExpectedSpeakers}"
             : "STAGE dual_track_attribution");
         progress?.Report(new PipelineProgress(PipelineStage.Transcribing, 0, "Transcribing your side…"));
         var localSpeaker = string.IsNullOrWhiteSpace(request.LocalSpeakerName) ? "You" : request.LocalSpeakerName.Trim();
         var mic = await TranscribeTrackAsync(
-            localSpeaker, micPath, workDirectory, request,
+            localSpeaker, echo.MicrophonePath, workDirectory, request,
             fraction => progress?.Report(new PipelineProgress(
                 PipelineStage.Transcribing, fraction * 0.5, $"Transcribing your side… {(int)(fraction * 100)}%")),
             log, cancellationToken).ConfigureAwait(false);
@@ -305,7 +312,7 @@ public sealed class TranscriptionPipeline(ToolPaths tools)
 
         var tagged = SourceTrackAttribution.Merge(mic.Tagged, system.Tagged);
         var languages = new[] { mic.Language, system.Language }.OfType<string>().Distinct().ToList();
-        return new DualTrackResult(tagged, languages, hybrid ? "hybrid-tracks" : "dual-tracks");
+        return new DualTrackResult(tagged, languages, hybrid ? "hybrid-tracks" : "dual-tracks", echo.Status, echo.Warning);
     }
 
     private async Task<TrackResult> TranscribeRemoteTrackAsync(
@@ -392,7 +399,7 @@ public sealed class TranscriptionPipeline(ToolPaths tools)
             tools.WhisperCli,
             WhisperCommand.BuildArguments(
                 tools.ModelPath, wavPath, outputBase,
-                request.Language, tools.VadModelPath, request.Vocabulary),
+                request.Language, tools.VadModelPath, request.Vocabulary, wordTimestamps: false),
             "whisper-cli",
             line =>
             {
@@ -407,8 +414,11 @@ public sealed class TranscriptionPipeline(ToolPaths tools)
         {
             throw new ToolFailure("whisper-cli", 0, $"no transcript was produced for {speaker}");
         }
+        // Isolated tracks already identify the speaker. Keep Whisper's original segment
+        // timeline: reconstructed token times can drift with VAD and interleave two
+        // coherent sentences into alternating one-word paragraphs.
         var recognised = WhisperCommand.ParseJson(
-            await File.ReadAllTextAsync(jsonPath, cancellationToken).ConfigureAwait(false));
+            await File.ReadAllTextAsync(jsonPath, cancellationToken).ConfigureAwait(false), wordTimestamps: false);
         var tagged = recognised.Segments
             .Select(segment => (Segment: segment, Speaker: (string?)speaker))
             .ToList();
@@ -418,7 +428,9 @@ public sealed class TranscriptionPipeline(ToolPaths tools)
     private sealed record DualTrackResult(
         List<(TranscriptSegment Segment, string? Speaker)> Segments,
         IReadOnlyList<string> Languages,
-        string Attribution);
+        string Attribution,
+        string EchoReduction,
+        string? Warning);
 
     private sealed record TrackResult(
         List<(TranscriptSegment Segment, string? Speaker)> Tagged,

@@ -1,0 +1,55 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="LedgerCanvas" Color="#F6F7F8" />
+            <SolidColorBrush x:Key="LedgerSurface" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="LedgerBorder" Color="#DCDFE3" />
+            <SolidColorBrush x:Key="LedgerInk" Color="#16191D" />
+            <SolidColorBrush x:Key="LedgerMuted" Color="#5A626B" />
+            <SolidColorBrush x:Key="LedgerAccent" Color="#1F4E79" />
+            <SolidColorBrush x:Key="LedgerClient" Color="#8A5A08" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Default">
+            <SolidColorBrush x:Key="LedgerCanvas" Color="#0F1215" />
+            <SolidColorBrush x:Key="LedgerSurface" Color="#171B1F" />
+            <SolidColorBrush x:Key="LedgerBorder" Color="#2A3238" />
+            <SolidColorBrush x:Key="LedgerInk" Color="#E8EBED" />
+            <SolidColorBrush x:Key="LedgerMuted" Color="#9AA4AC" />
+            <SolidColorBrush x:Key="LedgerAccent" Color="#7FB2E0" />
+            <SolidColorBrush x:Key="LedgerClient" Color="#E0B25C" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="LedgerCanvas" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="LedgerSurface" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="LedgerBorder" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="LedgerInk" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="LedgerMuted" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="LedgerAccent" Color="{ThemeResource SystemColorHotlightColor}" />
+            <SolidColorBrush x:Key="LedgerClient" Color="{ThemeResource SystemColorWindowTextColor}" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+    <Style x:Key="LedgerTimestamp" TargetType="Button">
+        <Setter Property="Foreground" Value="{ThemeResource LedgerAccent}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="FontFamily" Value="Consolas" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style x:Key="LedgerSpeaker" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{ThemeResource LedgerAccent}" />
+    </Style>
+    <Style x:Key="LedgerClientSpeaker" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{ThemeResource LedgerClient}" />
+    </Style>
+    <Style x:Key="LedgerUnassignedSpeaker" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{ThemeResource LedgerMuted}" />
+    </Style>
+    <Style TargetType="Button">
+        <Setter Property="CornerRadius" Value="3" />
+        <Setter Property="Padding" Value="12,7" />
+    </Style>
+    <Style TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{ThemeResource LedgerInk}" />
+    </Style>
+</ResourceDictionary>

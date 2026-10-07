@@ -10,10 +10,14 @@
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <Version>0.1.2</Version>
+    <AssemblyVersion>0.1.2.0</AssemblyVersion>
+    <FileVersion>0.1.2.0</FileVersion>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>Transcriber.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Transcriber.ico</ApplicationIcon>
     <Platforms>x64;arm64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>
@@ -37,6 +41,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Transcriber.Core\Transcriber.Core.csproj" />
+    <Content Include="Assets\Transcriber.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- Runtime assets are fetched into windows/bin and windows/models by scripts/fetch-assets.ps1. -->
@@ -44,6 +49,7 @@
     <Content Include="..\..\bin\ffmpeg.exe" Link="bin\ffmpeg.exe" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\bin\whisper-cli.exe" Link="bin\whisper-cli.exe" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\bin\*.dll" Link="bin\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\bin\SpeexDSP-LICENSE.txt" Link="bin\SpeexDSP-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\bin\SpeexDSP-LICENSE.txt')" />
     <Content Include="..\..\models\ggml-*.bin" Link="models\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\models\ggml-silero-v5.1.2.bin" Link="models\ggml-silero-v5.1.2.bin" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\models\pyannote-segmentation-3.0.onnx" Link="models\pyannote-segmentation-3.0.onnx" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\models\pyannote-segmentation-3.0.onnx')" />

@@ -176,6 +176,27 @@ public sealed class RecordingSession : IDisposable
             .ConfigureAwait(false);
 
         var warning = RecordingPolicy.BuildWarning(micDuration, systemDuration, haveMic, haveSystem, _startupWarning);
+        // Keep device provenance beside the untouched WAVs so routing/echo can be investigated.
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(_folder, "capture.json"),
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    MicrophoneDevice = MicDeviceName,
+                    SystemDevice = SystemDeviceName,
+                    MicrophoneFormat = _mic?.WaveFormat.ToString(),
+                    SystemFormat = _system?.WaveFormat.ToString(),
+                    MicrophoneSeconds = micDuration.TotalSeconds,
+                    SystemSeconds = systemDuration.TotalSeconds,
+                    ElapsedSeconds = Elapsed.TotalSeconds,
+                    Warning = warning,
+                    AppVersion = typeof(RecordingSession).Assembly.GetName().Version?.ToString(),
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            warning = string.Join(" ", new[] { warning, "Capture device details could not be saved." }.Where(value => !string.IsNullOrEmpty(value)));
+        }
         State = RecordingState.Complete;
         Updated?.Invoke(this, EventArgs.Empty);
         return new FinishedRecording(FinalPath, inputs, micDuration, systemDuration, warning);
@@ -211,7 +232,7 @@ public sealed class RecordingSession : IDisposable
                 MicLevel = Math.Max(measured, MicLevel * 0.72f);
             }
         }
-        Updated?.Invoke(this, EventArgs.Empty);
+        // The UI samples the meter on its own timer; do not enqueue work for every audio buffer.
     }
 
     private void SystemDataAvailable(ReadOnlySpan<byte> buffer, AudioClientBufferFlags flags, long devicePosition, long qpcPosition)

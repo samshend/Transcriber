@@ -14,6 +14,7 @@ public sealed record TranscriptMetadata
     public string? RecordingWarning { get; init; }
     public IReadOnlyList<string> Tracks { get; init; } = [];
     public string? Attribution { get; init; }
+    public string? EchoReduction { get; init; }
     public int ExpectedSpeakers { get; init; } = -1;
 }
 
@@ -59,6 +60,7 @@ public static class MarkdownWriter
             text.Append($"tracks: [{names}]\n");
         }
         if (!string.IsNullOrEmpty(meta.Attribution)) text.Append($"attribution: {meta.Attribution}\n");
+        if (!string.IsNullOrEmpty(meta.EchoReduction)) text.Append($"echo_reduction: {meta.EchoReduction}\n");
         if (meta.ExpectedSpeakers > 0) text.Append($"expected_speakers: {meta.ExpectedSpeakers}\n");
         text.Append("---\n\n");
 

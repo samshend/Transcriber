@@ -96,6 +96,128 @@ public sealed class LibraryStoreTests : IDisposable
     }
 
     [Fact]
+    public void ExportAndImportPairSurvivesMovingToAnotherComputer()
+    {
+        var (source, md, audio) = Setup();
+        var original = source.Ingest(md, audio);
+        var transfer = Path.Combine(_sandbox, "transfer");
+        Directory.CreateDirectory(transfer);
+        var exportedMd = Path.Combine(transfer, "Transferred call.md");
+        var exportedAudio = Path.Combine(transfer, "Different audio name.m4a");
+        source.Export(original.Id, ExportKind.Transcript, exportedMd);
+        source.Export(original.Id, ExportKind.Audio, exportedAudio);
+
+        var destination = new LibraryStore(Path.Combine(_sandbox, "OtherComputer"));
+        var project = destination.CreateProject("Client");
+        var imported = destination.ImportTranscript(exportedMd, exportedAudio, project.Id);
+        Directory.Delete(transfer, recursive: true);
+        var reopened = new LibraryStore(destination.Root);
+        var item = Assert.Single(reopened.Items);
+
+        Assert.Equal(imported.Id, item.Id);
+        Assert.Equal(project.Id, item.ProjectId);
+        Assert.Equal(Fixture, File.ReadAllText(reopened.TranscriptPath(item)));
+        Assert.Equal("fake-audio", File.ReadAllText(reopened.AudioPath(item)!));
+        Assert.Equal(2682, item.DurationSeconds);
+        Assert.Equal(new[] { "Speaker 1", "Speaker 2" }, item.Speakers);
+        Assert.Equal("ru, en", item.Language);
+        Assert.Equal("Different audio name.m4a", item.SourceName);
+    }
+
+    [Fact]
+    public void SavedTranscriptCanBeImportedWithoutAudio()
+    {
+        var (store, md, _) = Setup();
+        var item = store.ImportTranscript(md);
+        Assert.Null(item.AudioFile);
+        Assert.Equal(Fixture, File.ReadAllText(store.TranscriptPath(item)));
+    }
+
+    [Fact]
+    public void SourceTracksRemainInLibraryAfterOriginalFolderIsRemoved()
+    {
+        var (store, md, audio) = Setup();
+        var mic = Path.Combine(Path.GetDirectoryName(audio)!, "microphone.wav");
+        var system = Path.Combine(Path.GetDirectoryName(audio)!, "system.wav");
+        File.WriteAllText(mic, "mic samples");
+        File.WriteAllText(system, "system samples");
+        var item = store.Ingest(md, audio, sourceTrackPaths: [mic, system]);
+        Directory.Delete(Path.GetDirectoryName(audio)!, recursive: true);
+        var reopened = new LibraryStore(store.Root);
+        var saved = Assert.Single(reopened.Items);
+        Assert.Equal(2, saved.SourceTracks.Count);
+        Assert.Equal("mic samples", File.ReadAllText(Path.Combine(reopened.SourceTracksFolder(saved), "microphone.wav")));
+        Assert.Equal("system samples", File.ReadAllText(Path.Combine(reopened.SourceTracksFolder(saved), "system.wav")));
+        Assert.Equal(item.Id, saved.Id);
+    }
+
+    [Fact]
+    public void FailedSourceTrackCopyDoesNotLeavePartialLibraryEntry()
+    {
+        var (store, md, audio) = Setup();
+        Assert.ThrowsAny<IOException>(() => store.Ingest(md, audio, sourceTrackPaths: [Path.Combine(_sandbox, "missing.wav")]));
+        Assert.Empty(store.Items);
+        Assert.Empty(Directory.GetDirectories(store.Root));
+        Assert.True(File.Exists(audio));
+    }
+
+    [Fact]
+    public void ParticipantRolesSurviveRenameExportAndImport()
+    {
+        var (store, md, _) = Setup();
+        var item = store.ImportTranscript(md);
+        store.SetParticipantRoles(item.Id, new Dictionary<string, string>
+        {
+            ["Speaker 1"] = "Counsel", ["Speaker 2"] = "Client",
+        });
+        store.RenameSpeakers(item.Id, new Dictionary<string, string> { ["Speaker 1"] = "Natasha" });
+        Assert.Equal("Counsel", new LibraryStore(store.Root).Items.Single().ParticipantRoles["Natasha"]);
+        var destination = new LibraryStore(Path.Combine(_sandbox, "OtherComputer"));
+        var imported = destination.ImportTranscript(store.TranscriptPath(item));
+        Assert.Equal("Counsel", imported.ParticipantRoles["Natasha"]);
+        Assert.Equal("Client", imported.ParticipantRoles["Speaker 2"]);
+        Assert.Contains("Hello.", File.ReadAllText(destination.TranscriptPath(imported)));
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void UpdatingRolesPreservesTranscriptBodyAndCanClearRoles(string newline)
+    {
+        var original = Fixture.Replace("\r\n", "\n").Replace("\n", newline);
+        var updated = TranscriptParticipants.Write(original, new Dictionary<string, string> { ["Speaker 1"] = "Counsel" });
+        updated = TranscriptParticipants.Write(updated, new Dictionary<string, string> { ["Speaker 1"] = "Client" });
+        Assert.Equal("Client", TranscriptParticipants.Read(updated)["Speaker 1"]);
+        Assert.Equal(1, updated.Split("participant_roles:").Length - 1);
+        Assert.Equal(TranscriptReader.Parse(original), TranscriptReader.Parse(updated));
+        Assert.Empty(TranscriptParticipants.Read(TranscriptParticipants.Write(updated, new Dictionary<string, string>())));
+    }
+
+    [Fact]
+    public void MissingSelectedAudioDoesNotSilentlyImportTranscriptOnly()
+    {
+        var (store, md, _) = Setup();
+        Assert.Throws<LibraryException>(() => store.ImportTranscript(md, Path.Combine(_sandbox, "missing.wav")));
+        Assert.Empty(store.Items);
+        Assert.Empty(Directory.GetDirectories(store.Root));
+    }
+
+    [Fact]
+    public void FailedAudioCopyRollsBackImportAndKeepsOriginals()
+    {
+        var (store, md, audio) = Setup();
+        using (var locked = new FileStream(audio, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.ThrowsAny<IOException>(() => store.ImportTranscript(md, audio));
+        }
+        Assert.Empty(store.Items);
+        Assert.Empty(new LibraryStore(store.Root).Items);
+        Assert.Empty(Directory.GetDirectories(store.Root));
+        Assert.Equal(Fixture, File.ReadAllText(md));
+        Assert.Equal("fake-audio", File.ReadAllText(audio));
+    }
+
+    [Fact]
     public void RenameSpeakersUpdatesBodyFrontmatterAndIndex()
     {
         var (store, md, audio) = Setup();

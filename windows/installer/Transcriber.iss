@@ -1,5 +1,5 @@
 #define AppName "Transcriber"
-#define AppVersion "0.1.0-friend-test"
+#define AppVersion "0.1.2-friend-test"
 #define Publisher "Transcriber"
 #define AppExeName "Transcriber.App.exe"
 
@@ -15,13 +15,14 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#SourcePath}\..\artifacts\friend-test
-OutputBaseFilename=Transcriber-Windows-0.1.0-Friend-Test-Setup
+OutputBaseFilename=Transcriber-Windows-0.1.2-Friend-Test-Setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 SetupLogging=yes
+SetupIconFile=..\src\Transcriber.App\Assets\Transcriber.ico
 UninstallDisplayIcon={app}\{#AppExeName}
-VersionInfoVersion=0.1.0.0
+VersionInfoVersion=0.1.2.0
 VersionInfoProductName={#AppName}
 VersionInfoDescription=Private offline meeting recorder and transcriber
 
@@ -34,7 +35,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Files]
 ; Models are intentionally excluded from the setup executable. Setup downloads only the selected
 ; transcription model and the three small models required for VAD/speaker diarization.
-Source: "{#SourcePath}\..\artifacts\friend-test\publish\*"; DestDir: "{app}"; Excludes: "\models\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourcePath}\..\artifacts\friend-test\publish-0.1.2\*"; DestDir: "{app}"; Excludes: "\models\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourcePath}\FRIEND-TEST.md"; DestDir: "{app}"; DestName: "START HERE.txt"; Flags: ignoreversion
 Source: "{#SourcePath}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin"; DestDir: "{app}\models"; DestName: "ggml-small-q5_1.bin"; ExternalSize: 190085487; Hash: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"; Flags: external download ignoreversion onlyifdoesntexist; Check: IsFasterModel
@@ -61,13 +62,13 @@ begin
   ModelPage := CreateInputOptionPage(wpSelectDir,
     'Choose transcription quality',
     'Setup downloads one transcription model',
-    'Faster is recommended for this test and keeps the download smallest. ' +
+    'More accurate is selected by default to prioritize transcription quality. ' +
     'You can reinstall later to choose another model. Speaker analysis adds about 45 MB.',
     True, False);
-  ModelPage.Add('Faster - 182 MB (recommended)');
+  ModelPage.Add('Faster - 182 MB');
   ModelPage.Add('Balanced - 515 MB');
-  ModelPage.Add('More accurate - 547 MB (slowest)');
-  ModelPage.SelectedValueIndex := 0;
+  ModelPage.Add('More accurate - 547 MB (recommended)');
+  ModelPage.SelectedValueIndex := 2;
 end;
 
 function IsFasterModel: Boolean;

@@ -92,6 +92,8 @@ if (-not (Test-Path (Join-Path $binDir 'whisper-cli.exe'))) {
     Expand-Executables $whisperZip $binDir
 }
 
+& (Join-Path $PSScriptRoot 'fetch-echo-assets.ps1')
+
 Write-Host "`n== models ==" -ForegroundColor White
 Get-Asset "https://huggingface.co/ggml-org/whisper-vad/resolve/main/$vadName" `
     (Join-Path $modelDir $vadName) 'silero VAD (~1 MB)'

@@ -5,6 +5,66 @@ namespace Transcriber.Core.Tests;
 public class WhisperCommandTests
 {
     [Fact]
+    public void IsolatedTrackKeepsVadWithoutForcingShortWordSegments()
+    {
+        var arguments = WhisperCommand.BuildArguments("model", "audio", "output",
+            vadModelPath: "vad", wordTimestamps: false);
+
+        Assert.Contains("--vad", arguments);
+        Assert.Contains("-ojf", arguments);
+        Assert.DoesNotContain("--max-len", arguments);
+        Assert.DoesNotContain("--split-on-word", arguments);
+    }
+
+    [Fact]
+    public void OverlappingTracksKeepWholePhrasesAndOriginalTimes()
+    {
+        // Token offsets need not share the parent timeline when VAD is enabled.
+        // Sorting these words across tracks used to alternate speakers mid-sentence.
+        const string localJson = """
+            { "transcription": [{
+              "offsets": { "from": 109000, "to": 112000 },
+              "text": " Once you arrive, right?",
+              "tokens": [
+                { "text": " Once", "offsets": { "from": 1000, "to": 1500 } },
+                { "text": " you", "offsets": { "from": 1500, "to": 2000 } },
+                { "text": " arrive,", "offsets": { "from": 2000, "to": 2500 } },
+                { "text": " right?", "offsets": { "from": 2500, "to": 4000 } }
+              ]
+            }] }
+            """;
+        const string remoteJson = """
+            { "result": { "language": "en" }, "transcription": [{
+              "offsets": { "from": 109500, "to": 113000 },
+              "text": " Yes, next month.",
+              "tokens": [
+                { "text": " Yes,", "offsets": { "from": 200, "to": 700 } },
+                { "text": " next", "offsets": { "from": 700, "to": 1200 } },
+                { "text": " month.", "offsets": { "from": 1200, "to": 3700 } }
+              ]
+            }] }
+            """;
+
+        var local = WhisperCommand.ParseJson(localJson, wordTimestamps: false);
+        var remote = WhisperCommand.ParseJson(remoteJson, wordTimestamps: false);
+        var merged = SourceTrackAttribution.Merge(
+            local.Segments.Select(s => (s, (string?)"You")).ToList(),
+            remote.Segments.Select(s => (s, (string?)"Sam")).ToList());
+        var blocks = TranscriptMerger.Merge(merged);
+
+        Assert.Equal("en", remote.Language);
+        Assert.Equal(2, blocks.Count);
+        Assert.Equal("Once you arrive, right?", blocks[0].Text);
+        Assert.Equal("You", blocks[0].Speaker);
+        Assert.Equal(109, blocks[0].Start);
+        Assert.Equal(112, blocks[0].End);
+        Assert.Equal("Yes, next month.", blocks[1].Text);
+        Assert.Equal("Sam", blocks[1].Speaker);
+        Assert.Equal(109.5, blocks[1].Start);
+        Assert.Equal(113, blocks[1].End);
+    }
+
+    [Fact]
     public void VadFlagsArePresentWhenAModelIsSupplied()
     {
         var arguments = WhisperCommand.AccuracyArguments("/models/silero.bin", null);

@@ -42,7 +42,8 @@ public static class WhisperCommand
         string language = "auto",
         string? vadModelPath = null,
         string? vocabulary = null,
-        int? threads = null)
+        int? threads = null,
+        bool wordTimestamps = true)
     {
         var arguments = new List<string>
         {
@@ -51,9 +52,9 @@ public static class WhisperCommand
             "-l", language,
             "-t", (threads ?? Environment.ProcessorCount).ToString(),
             "-ojf", "-of", outputBase,
-            "--max-len", "50", "--split-on-word",
             "--print-progress",
         };
+        if (wordTimestamps) arguments.AddRange(["--max-len", "50", "--split-on-word"]);
         arguments.AddRange(AccuracyArguments(vadModelPath, vocabulary));
         return arguments;
     }
@@ -73,7 +74,7 @@ public static class WhisperCommand
         return Math.Clamp(percent / 100.0, 0, 1);
     }
 
-    public static WhisperResult ParseJson(string json)
+    public static WhisperResult ParseJson(string json, bool wordTimestamps = true)
     {
         var file = JsonSerializer.Deserialize<WhisperJsonFile>(json)
             ?? throw new InvalidDataException("whisper produced no readable JSON");
@@ -82,7 +83,7 @@ public static class WhisperCommand
         foreach (var segment in file.Transcription ?? [])
         {
             if (segment.Offsets is null) continue;
-            var words = TimedWords(segment);
+            var words = wordTimestamps ? TimedWords(segment) : [];
             if (words.Count > 0) segments.AddRange(words);
             else
             {

@@ -19,6 +19,9 @@ public sealed partial class TranscriptItemViewModel : ObservableObject
 
     public Guid Id => Item.Id;
     public string Title => Item.Title;
+    public string Matter => ProjectName ?? "Unfiled";
+    public string Duration => Item.DurationSeconds is { } seconds ? Timecode.Duration(seconds) : "—";
+    public string Recorded => Item.Created.ToLocalTime().ToString("dd MMM yyyy");
 
     /// <summary>e.g. "44:42 · RU · 2 speakers".</summary>
     public string Subtitle

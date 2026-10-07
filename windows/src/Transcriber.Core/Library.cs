@@ -23,12 +23,14 @@ public sealed class LibraryItem
     public string Title { get; set; } = string.Empty;
     public string TranscriptFile { get; set; } = string.Empty;
     public string? AudioFile { get; set; }
+    public List<string> SourceTracks { get; set; } = [];
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset Modified { get; set; } = DateTimeOffset.UtcNow;
 
     public double? DurationSeconds { get; set; }
     public string? Language { get; set; }
     public List<string> Speakers { get; set; } = [];
+    public Dictionary<string, string> ParticipantRoles { get; set; } = [];
     public bool HasSummary { get; set; }
     public string? RecordingWarning { get; set; }
     public string? SourceName { get; set; }
@@ -78,6 +80,8 @@ public sealed class LibraryStore
     public string? AudioPath(LibraryItem item) =>
         item.AudioFile is null ? null : Path.Combine(ItemFolder(item.Id), item.AudioFile);
 
+    public string SourceTracksFolder(LibraryItem item) => Path.Combine(ItemFolder(item.Id), "tracks");
+
     // --- projects ------------------------------------------------------------------------
 
     public Project CreateProject(string name, string notes = "")
@@ -117,6 +121,19 @@ public sealed class LibraryStore
 
     // --- items ---------------------------------------------------------------------------
 
+    /// <summary>Imports an existing transcript verbatim; explicitly selected audio is required to copy successfully.</summary>
+    public LibraryItem ImportTranscript(string transcriptPath, string? audioPath = null, Guid? projectId = null)
+    {
+        if (!string.Equals(Path.GetExtension(transcriptPath), ".md", StringComparison.OrdinalIgnoreCase))
+            throw new LibraryException("Choose a Markdown (.md) transcript.");
+        if (!File.Exists(transcriptPath)) throw new LibraryException("The transcript file is missing.");
+        if (audioPath is not null && !File.Exists(audioPath))
+            throw new LibraryException("The selected recording is missing.");
+        if (audioPath is not null && string.Equals(Path.GetExtension(audioPath), ".md", StringComparison.OrdinalIgnoreCase))
+            throw new LibraryException("Choose an audio or video file for the recording.");
+        return Ingest(transcriptPath, audioPath, projectId, requireAudioCopy: true);
+    }
+
     /// <summary>
     /// Copies a transcript (and optionally its audio) into the library and records it. The
     /// originals are never modified.
@@ -126,44 +143,68 @@ public sealed class LibraryStore
         string? audioPath = null,
         Guid? projectId = null,
         string? title = null,
-        bool copyAudio = true)
+        bool copyAudio = true,
+        bool requireAudioCopy = false,
+        IReadOnlyList<string>? sourceTrackPaths = null)
     {
         var id = Guid.NewGuid();
         var folder = ItemFolder(id);
         Directory.CreateDirectory(folder);
-
-        var displayTitle = title ?? Path.GetFileNameWithoutExtension(transcriptPath);
-        var mdName = Sanitize(displayTitle) + ".md";
-        var mdDestination = Path.Combine(folder, mdName);
-        File.Copy(transcriptPath, mdDestination, overwrite: true);
-
-        string? audioName = null;
-        if (copyAudio && audioPath is not null && File.Exists(audioPath))
+        try
         {
-            var name = Sanitize(displayTitle) + Path.GetExtension(audioPath);
-            var destination = Path.Combine(folder, name);
-            try
+            var displayTitle = title ?? Path.GetFileNameWithoutExtension(transcriptPath);
+            var mdName = Sanitize(displayTitle) + ".md";
+            var mdDestination = Path.Combine(folder, mdName);
+            File.Copy(transcriptPath, mdDestination, overwrite: true);
+
+            string? audioName = null;
+            if (copyAudio && audioPath is not null && File.Exists(audioPath))
             {
-                File.Copy(audioPath, destination, overwrite: true);
-                if (File.Exists(destination)) audioName = name;
+                var name = Sanitize(displayTitle) + Path.GetExtension(audioPath);
+                var destination = Path.Combine(folder, name);
+                try
+                {
+                    File.Copy(audioPath, destination, overwrite: true);
+                    if (File.Exists(destination)) audioName = name;
+                }
+                catch when (!requireAudioCopy) { /* automatic transcription audio copy is best-effort */ }
             }
-            catch { /* audio copy is best-effort */ }
+            if (requireAudioCopy && audioPath is not null && audioName is null)
+                throw new LibraryException("The selected recording could not be copied.");
+
+            var trackFiles = new List<string>();
+            foreach (var track in sourceTrackPaths ?? [])
+            {
+                var relative = Path.Combine("tracks", Path.GetFileName(track));
+                if (trackFiles.Contains(relative, StringComparer.OrdinalIgnoreCase))
+                    throw new LibraryException("Source tracks must have different filenames.");
+                Directory.CreateDirectory(Path.Combine(folder, "tracks"));
+                File.Copy(track, Path.Combine(folder, relative), overwrite: false);
+                trackFiles.Add(relative);
+            }
+
+            var item = new LibraryItem
+            {
+                Id = id,
+                ProjectId = projectId,
+                Title = displayTitle,
+                TranscriptFile = mdName,
+                AudioFile = audioName,
+                SourceTracks = trackFiles,
+                SourceName = audioPath is null ? null : Path.GetFileName(audioPath),
+            };
+            ApplyMetadata(item, mdDestination);
+
+            _index.Items.Add(item);
+            Save();
+            return item;
         }
-
-        var item = new LibraryItem
+        catch
         {
-            Id = id,
-            ProjectId = projectId,
-            Title = displayTitle,
-            TranscriptFile = mdName,
-            AudioFile = audioName,
-            SourceName = audioPath is null ? null : Path.GetFileName(audioPath),
-        };
-        ApplyMetadata(item, mdDestination);
-
-        _index.Items.Add(item);
-        Save();
-        return item;
+            _index.Items.RemoveAll(item => item.Id == id);
+            try { Directory.Delete(folder, recursive: true); } catch { }
+            throw;
+        }
     }
 
     /// <summary>Refreshes denormalised fields from the transcript on disk (after editing it).</summary>
@@ -200,6 +241,7 @@ public sealed class LibraryStore
         if (item is null) return;
         var path = TranscriptPath(item);
         var content = File.ReadAllText(path);
+        var roles = TranscriptParticipants.Read(content);
         foreach (var (original, requestedName) in replacements)
         {
             var name = requestedName.Trim();
@@ -208,9 +250,31 @@ public sealed class LibraryStore
                 .Replace($"**{original}**\n", $"**{name}**\n", StringComparison.Ordinal)
                 .Replace($"\"{original}\"", $"\"{name.Replace("\"", "\\\"")}\"", StringComparison.Ordinal);
         }
+        if (roles.Count > 0)
+        {
+            var renamedRoles = new Dictionary<string, string>();
+            foreach (var (speaker, role) in roles)
+            {
+                var renamed = replacements.GetValueOrDefault(speaker)?.Trim();
+                renamedRoles[string.IsNullOrEmpty(renamed) || renamed.Contains('\n') || renamed.Contains('\r') ? speaker : renamed] = role;
+            }
+            content = TranscriptParticipants.Write(content, renamedRoles);
+        }
         File.WriteAllText(path, content, new System.Text.UTF8Encoding(false));
         ApplyMetadata(item, path);
         item.Speakers = item.Speakers.Distinct().ToList();
+        item.Modified = DateTimeOffset.UtcNow;
+        Save();
+    }
+
+    public void SetParticipantRoles(Guid id, IReadOnlyDictionary<string, string> roles)
+    {
+        var item = _index.Items.FirstOrDefault(item => item.Id == id)
+            ?? throw new LibraryException("Transcript not found.");
+        var path = TranscriptPath(item);
+        var content = TranscriptParticipants.Write(File.ReadAllText(path), roles);
+        File.WriteAllText(path, content, new System.Text.UTF8Encoding(false));
+        ApplyMetadata(item, path);
         item.Modified = DateTimeOffset.UtcNow;
         Save();
     }
@@ -280,6 +344,10 @@ public sealed class LibraryStore
             item.Language = language;
         }
         item.Speakers = TranscriptFrontmatter.ParseList(fields.GetValueOrDefault("speakers"));
+        if (item.Speakers.Count == 0)
+            item.Speakers = TranscriptReader.Parse(content).Select(block => block.Speaker)
+                .Where(speaker => speaker.Length > 0).Distinct().ToList();
+        item.ParticipantRoles = TranscriptParticipants.Read(content);
         item.DurationSeconds = Seconds(fields.GetValueOrDefault("duration"));
         item.RecordingWarning = fields.GetValueOrDefault("recording_warning");
         item.HasSummary = TranscriptFrontmatter.HasSummary(content);

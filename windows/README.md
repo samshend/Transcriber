@@ -55,6 +55,36 @@ transcribes. The local user's name is assigned deterministically to the mic trac
 is diarized among the remaining participants. It still needs long-call/device-change reliability
 hardening and validation with real retained 3+ participant tracks.
 
+### Moving a transcript and recording between computers
+
+New recordings retain `microphone.wav`, `system.wav`, and device details (`capture.json`)
+in the library item's `tracks/` folder as well as in the original Recordings folder.
+Use **… → Show source tracks** in an open transcript to find the library copies for testing.
+Older library entries may only have their original tracks under
+`%LOCALAPPDATA%\Transcriber\Recordings\<recording name>\`.
+
+**Reduce echo when using speakers** is enabled by default in Transcription quality settings.
+For retained mic/system pairs, the pipeline checks for correlated playback leakage before
+running SpeexDSP acoustic echo cancellation and residual suppression on a temporary microphone
+copy. Original captures and playback audio are unchanged. The transcript records `echo_reduction`;
+logs include detected delay and processing status. Missing native assets or processing failures
+fall back to the original microphone with a visible transcript warning.
+
+This first implementation reduces leakage; it does not guarantee clean separation during
+interruptions. Automatic timestamps after long silences also need further work. See
+[issue 002](../issues/002-windows-speaker-echo-and-timestamps.md) for remaining validation.
+The x64 SpeexDSP asset and its license are downloaded by `scripts/fetch-echo-assets.ps1`.
+On the source computer, use the recording's **Export** menu to save the transcript (`.md`)
+and audio, then transfer both files. On the destination computer, click **Import transcript**,
+select the `.md`, and choose **Choose recording** to select its audio. Alternatively, drag the
+two files into the window together. Their filenames do not have to match.
+
+The saved transcript is copied unchanged into the selected project (or Unfiled), with its
+speaker labels and timestamps; no transcription model runs. Audio is copied into the library
+and linked to playback, so the transferred files can be removed afterwards. **Transcript only**
+also works when audio is unavailable. If selected audio cannot be copied, the import fails
+without adding an incomplete library entry.
+
 ### Building it on Windows (inside the VM)
 
 ```powershell

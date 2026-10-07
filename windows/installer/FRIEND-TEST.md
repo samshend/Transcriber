@@ -1,4 +1,4 @@
-TRANSCRIBER — FRIEND TEST BUILD 0.1.0
+TRANSCRIBER — FRIEND TEST BUILD 0.1.2
 ====================================
 
 Thank you for testing this early Windows build. It records and transcribes locally: audio and
@@ -8,7 +8,7 @@ INSTALLATION AND MODEL DOWNLOAD
 -------------------------------
 The installer is deliberately small and does not contain AI models. It asks you to choose one
 transcription quality and downloads that model plus about 45 MB of speaker-analysis models during
-installation. Faster is recommended for the first test. Keep the internet connected until setup
+installation. More accurate is selected by default for better transcription quality. Keep the internet connected until setup
 finishes; downloaded files are verified before installation. The app works offline afterward.
 
 GETTING STARTED
