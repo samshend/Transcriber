@@ -20,8 +20,25 @@ final class Diarizer {
     /// voice messages and 2 for a two-person conversation (no over-splitting).
     static let defaultThreshold = 0.80
 
+    /// Cache key for the built `OfflineDiarizerManager`. Must include every tuning value the
+    /// manager was configured with — a manager built for one exact speaker count must never be
+    /// silently reused for a different one. Not `private` so self-tests can assert on its
+    /// equality behaviour directly.
+    struct ManagerKey: Equatable {
+        let threshold: Double
+        let minSpeakers: Int?
+        let maxSpeakers: Int?
+    }
+
     private var manager: OfflineDiarizerManager?
-    private var managerThreshold: Double?
+    private var managerKey: ManagerKey?
+
+    /// When both bounds are set and equal, the caller wants an exact speaker count rather than
+    /// a hint — phantom-speaker cleanup should not second-guess that choice (see `diarize`).
+    static func exactCount(minSpeakers: Int?, maxSpeakers: Int?) -> Int? {
+        guard let minSpeakers, minSpeakers == maxSpeakers else { return nil }
+        return minSpeakers
+    }
 
     /// Jobs run strictly one at a time from AppState's queue, so no locking needed.
     func diarize(
@@ -31,7 +48,8 @@ final class Diarizer {
         maxSpeakers: Int? = nil
     ) async throws -> [SpeakerSegment] {
         // Rebuild the manager if the tuning changed (cheap; models stay cached on disk).
-        if manager == nil || managerThreshold != threshold {
+        let key = ManagerKey(threshold: threshold, minSpeakers: minSpeakers, maxSpeakers: maxSpeakers)
+        if manager == nil || managerKey != key {
             let config = OfflineDiarizerConfig(
                 clustering: OfflineDiarizerConfig.Clustering(
                     threshold: threshold,
@@ -45,7 +63,7 @@ final class Diarizer {
             let fresh = OfflineDiarizerManager(config: config)
             try await fresh.prepareModels()
             manager = fresh
-            managerThreshold = threshold
+            managerKey = key
         }
         guard let manager else { throw DiarizerUnavailable() }
 
@@ -60,7 +78,11 @@ final class Diarizer {
                 end: Double($0.endTimeSeconds)
             )
         }
-        let cleaned = Self.mergePhantomSpeakers(raw)
+        // An exact user-selected count is a deliberate choice, not a heuristic — don't let
+        // phantom-cleanup override it.
+        let cleaned = Self.exactCount(minSpeakers: minSpeakers, maxSpeakers: maxSpeakers) != nil
+            ? raw
+            : Self.mergePhantomSpeakers(raw)
 
         var displayNames: [String: String] = [:]
         var segments: [SpeakerSegment] = []

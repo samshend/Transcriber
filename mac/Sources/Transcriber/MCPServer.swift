@@ -126,6 +126,8 @@ enum MCPServer {
                     "limit": ["type": "integer", "description": "How many to return (default 20, max 200)."],
                     "query": ["type": "string", "description": "Optional filter — matched against the title and the transcript text."],
                     "since": ["type": "string", "description": "Only transcripts from this date onwards (YYYY-MM-DD)."],
+                    "project": ["type": "string", "description": "Only transcripts in this project, including its subprojects. "
+                        + "A name or a path like 'JetBrains / Security' (see list_projects); 'Unsorted' for unfiled ones."],
                 ]
             ),
             tool(
@@ -135,8 +137,16 @@ enum MCPServer {
                     "query": ["type": "string", "description": "Text to look for (case- and accent-insensitive)."],
                     "limit": ["type": "integer", "description": "Maximum number of matches (default 20)."],
                     "matches_per_transcript": ["type": "integer", "description": "Cap per transcript (default 3)."],
+                    "project": ["type": "string", "description": "Only transcripts in this project, including its subprojects. "
+                        + "A name or a path like 'JetBrains / Security' (see list_projects); 'Unsorted' for unfiled ones."],
                 ],
                 required: ["query"]
+            ),
+            tool(
+                "list_projects",
+                "The library's projects and their subprojects, with transcript counts. A project's "
+                    + "count includes its subprojects. Use a name or path from here as `project` elsewhere.",
+                [:]
             ),
             tool(
                 "get_transcript",
@@ -177,6 +187,7 @@ enum MCPServer {
     static func call(tool name: String, arguments: [String: Any]) -> [String: Any] {
         switch name {
         case "list_transcripts": return listTranscripts(arguments)
+        case "list_projects": return listProjects()
         case "search_transcripts": return searchTranscripts(arguments)
         case "get_transcript": return getTranscript(arguments)
         case "get_summary": return getSummary(arguments)
@@ -188,7 +199,12 @@ enum MCPServer {
 
     private static func listTranscripts(_ arguments: [String: Any]) -> [String: Any] {
         let limit = min(max(int(arguments["limit"]) ?? 20, 1), 200)
+        let projects = ProjectLookup()
         var entries = TranscriptIndex.all(defaults: defaults)
+        switch projects.filter(entries, project: string(arguments["project"])) {
+        case .success(let inProject): entries = inProject
+        case .failure(let message): return failure(message.text)
+        }
 
         if let since = date(string(arguments["since"])) {
             entries = entries.filter { $0.sortDate >= since }
@@ -201,7 +217,11 @@ enum MCPServer {
             }
         }
 
-        let payload = entries.prefix(limit).map { describe($0, previewCharacters: 240) }
+        let payload = entries.prefix(limit).map { entry -> [String: Any] in
+            var item = describe(entry, previewCharacters: 240)
+            if let project = projects.path(of: entry) { item["project"] = project }
+            return item
+        }
         return success(json([
             "matched": entries.count,
             "returned": payload.count,
@@ -215,14 +235,22 @@ enum MCPServer {
         }
         let limit = min(max(int(arguments["limit"]) ?? 20, 1), 100)
         let perTranscript = min(max(int(arguments["matches_per_transcript"]) ?? 3, 1), 20)
+        let projects = ProjectLookup()
+        let scope = string(arguments["project"])
+        let entries: [TranscriptEntry]
+        switch projects.filter(TranscriptIndex.all(defaults: defaults), project: scope) {
+        case .success(let inProject): entries = inProject
+        case .failure(let message): return failure(message.text)
+        }
         let matches = TranscriptIndex.search(
             query: query,
             limit: limit,
             matchesPerTranscript: perTranscript,
-            defaults: defaults
+            entries: entries
         )
         guard !matches.isEmpty else {
-            return success("No transcript contains \"\(query)\".")
+            let suffix = scope.map { " in project \"\($0)\"" } ?? ""
+            return success("No transcript\(suffix) contains \"\(query)\".")
         }
         let payload = matches.map { match -> [String: Any] in
             var item: [String: Any] = [
@@ -232,6 +260,7 @@ enum MCPServer {
             ]
             if let speaker = match.speaker { item["speaker"] = speaker }
             if let time = match.time { item["time"] = time }
+            if let project = projects.path(of: match.entry) { item["project"] = project }
             return item
         }
         return success(json(["query": query, "matches": payload]))
@@ -261,6 +290,7 @@ enum MCPServer {
 
         var document = "# \(entry.title)\n"
         document += "Path: \(entry.url.path)\n"
+        if let project = ProjectLookup().path(of: entry) { document += "Project: \(project)\n" }
         if let date = entry.transcribed ?? entry.modified {
             document += "Recorded/transcribed: \(ISO8601DateFormatter().string(from: date))\n"
         }
@@ -364,6 +394,83 @@ enum MCPServer {
             return item
         }
         return success(json(["jobs": Array(payload)]))
+    }
+
+    private static func listProjects() -> [String: Any] {
+        let lookup = ProjectLookup()
+        guard let index = lookup.index, !index.projects.isEmpty else {
+            return success("No projects yet. Transcripts are all in Unsorted; projects are created in the app's sidebar.")
+        }
+        func node(_ project: Project) -> [String: Any] {
+            var item: [String: Any] = [
+                "name": project.name,
+                "path": index.projectPath(project.id),
+                "transcripts": lookup.count(inTree: project.id),
+            ]
+            if !project.notes.isEmpty { item["notes"] = project.notes }
+            let children = index.subprojects(of: project.id)
+            if !children.isEmpty { item["subprojects"] = children.map(node) }
+            return item
+        }
+        return success(json([
+            "projects": index.topLevelProjects.map(node),
+            "unsorted": index.items.filter { $0.projectID == nil }.count,
+        ]))
+    }
+
+    /// Maps transcript files to the library project they're filed in. Built per call: the MCP
+    /// process is long-lived while the app keeps editing `library.json` underneath it.
+    struct ProjectLookup {
+        struct Message: Error { let text: String }
+
+        let index: LibraryIndex?
+        private var projectByPath: [String: UUID?] = [:]
+
+        init() {
+            index = TranscriptIndex.libraryIndex()
+            for item in index?.items ?? [] {
+                projectByPath[Self.key(TranscriptIndex.libraryURL(for: item))] = .some(item.projectID)
+            }
+        }
+
+        private static func key(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
+
+        /// The project path ("JetBrains / Security") of a library transcript; nil when it is
+        /// unsorted or not in the library at all.
+        func path(of entry: TranscriptEntry) -> String? {
+            guard let index, case .some(.some(let id)) = projectByPath[Self.key(entry.url)] else { return nil }
+            let path = index.projectPath(id)
+            return path.isEmpty ? nil : path
+        }
+
+        func count(inTree id: UUID) -> Int {
+            guard let index else { return 0 }
+            let tree = index.projectTree(id)
+            return index.items.filter { $0.projectID.map(tree.contains) ?? false }.count
+        }
+
+        /// Narrows `entries` to a project and its subprojects (`nil`/empty == no filter).
+        func filter(_ entries: [TranscriptEntry], project query: String?) -> Result<[TranscriptEntry], Message> {
+            guard let query = query?.trimmingCharacters(in: .whitespaces), !query.isEmpty else {
+                return .success(entries)
+            }
+            if TranscriptIndex.fold(query) == "unsorted" {
+                return .success(entries.filter { projectByPath[Self.key($0.url)] == .some(nil) })
+            }
+            let matches = index?.resolveProjects(query) ?? []
+            guard let index, !matches.isEmpty else {
+                return .failure(Message(text: "No project called \"\(query)\". Call list_projects to see what exists."))
+            }
+            guard matches.count == 1 else {
+                let paths = matches.map { "- \(index.projectPath($0.id))" }.joined(separator: "\n")
+                return .failure(Message(text: "\"\(query)\" matches several projects. Pass the full path:\n\(paths)"))
+            }
+            let tree = index.projectTree(matches[0].id)
+            return .success(entries.filter {
+                guard case .some(.some(let id)) = projectByPath[Self.key($0.url)] else { return false }
+                return tree.contains(id)
+            })
+        }
     }
 
     // MARK: - Helpers

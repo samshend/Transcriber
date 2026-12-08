@@ -56,6 +56,13 @@ struct ContentView: View {
         } message: {
             Text(app.alertMessage ?? "")
         }
+        .sheet(item: $app.participantCountRequest) { request in
+            ParticipantCountSheet(
+                autoDecideAt: request.autoDecideAt,
+                onSelect: request.onSelect,
+                onStartChoosing: { app.holdParticipantCountPrompt() }
+            )
+        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers)
         }

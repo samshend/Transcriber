@@ -1,6 +1,10 @@
 import Foundation
 
 enum JobStatus: Equatable {
+    /// Waiting on the participant-count sheet before joining the queue. Deliberately distinct
+    /// from `.queued` — the processing loop only ever dequeues `.queued` jobs, so a job sitting
+    /// here can never be picked up and started with `participantCount` still unset.
+    case awaitingParticipantCount
     case queued
     case converting
     case transcribing(progress: Double?)
@@ -34,6 +38,7 @@ enum JobStatus: Equatable {
     /// Human-readable stage label shown under the progress bar.
     var caption: String {
         switch self {
+        case .awaitingParticipantCount: return "Waiting for your answer…"
         case .queued: return "Queued"
         case .converting: return "Preparing audio…"
         case .transcribing: return "Transcribing…"
@@ -55,6 +60,13 @@ struct TranscriptionJob: Identifiable, Equatable {
     /// Set when the capture itself was faulty (a track died, buffers dropped). Persisted,
     /// because the user needs to know that months later when reading the transcript.
     var recordingWarning: String?
+    /// True only for a job created by `stopRecordingAndTranscribe()` — i.e. this app made the
+    /// recording. Gates local-identity inference: guessing "the first voice is the local user"
+    /// only makes sense for the app's own mic capture, never for an arbitrary imported file.
+    var isRecording = false
+    /// How many people the user said were on this call/recording, if asked and answered.
+    /// Nil means "decide automatically" (today's clustering behaviour, unchanged).
+    var participantCount: Int?
     var summarizing = false  // transient, not persisted
 
     var isVideo: Bool {
@@ -79,6 +91,8 @@ struct PersistedJob: Codable {
     let duration: Double?
     let finishedAt: Date?
     let recordingWarning: String?
+    let isRecording: Bool
+    let participantCount: Int?
 
     init(from job: TranscriptionJob) {
         sourcePath = job.sourceURL.path
@@ -86,6 +100,8 @@ struct PersistedJob: Codable {
         duration = job.durationSeconds
         finishedAt = job.finishedAt
         recordingWarning = job.recordingWarning
+        isRecording = job.isRecording
+        participantCount = job.participantCount
         switch job.status {
         case .done(let outputURL):
             state = "done"
@@ -106,11 +122,29 @@ struct PersistedJob: Codable {
         }
     }
 
+    // Custom decode so history.json files written before `isRecording`/`participantCount`
+    // existed still load (missing keys default instead of failing the whole decode).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sourcePath = try c.decode(String.self, forKey: .sourcePath)
+        diarize = try c.decode(Bool.self, forKey: .diarize)
+        state = try c.decode(String.self, forKey: .state)
+        outputPath = try c.decodeIfPresent(String.self, forKey: .outputPath)
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+        duration = try c.decodeIfPresent(Double.self, forKey: .duration)
+        finishedAt = try c.decodeIfPresent(Date.self, forKey: .finishedAt)
+        recordingWarning = try c.decodeIfPresent(String.self, forKey: .recordingWarning)
+        isRecording = try c.decodeIfPresent(Bool.self, forKey: .isRecording) ?? false
+        participantCount = try c.decodeIfPresent(Int.self, forKey: .participantCount)
+    }
+
     func toJob() -> TranscriptionJob {
         var job = TranscriptionJob(sourceURL: URL(fileURLWithPath: sourcePath), diarize: diarize)
         job.durationSeconds = duration
         job.finishedAt = finishedAt
         job.recordingWarning = recordingWarning
+        job.isRecording = isRecording
+        job.participantCount = participantCount
         switch state {
         case "done" where outputPath != nil:
             job.status = .done(outputURL: URL(fileURLWithPath: outputPath!))

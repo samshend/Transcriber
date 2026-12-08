@@ -630,6 +630,80 @@ enum SelfTest {
             failures.append("blank vocabulary should add no --prompt flag")
         }
 
+        // An exact speaker count is only "exact" when both bounds are set and agree — a hint
+        // (only one bound, or a mismatched pair) must not skip phantom-speaker cleanup.
+        if Diarizer.exactCount(minSpeakers: 3, maxSpeakers: 3) != 3 {
+            failures.append("matching min/max bounds should read as an exact count of 3")
+        }
+        if Diarizer.exactCount(minSpeakers: nil, maxSpeakers: nil) != nil {
+            failures.append("no bounds should not be treated as an exact count")
+        }
+        if Diarizer.exactCount(minSpeakers: 2, maxSpeakers: 4) != nil {
+            failures.append("a min/max range should not be treated as an exact count")
+        }
+        if Diarizer.exactCount(minSpeakers: 2, maxSpeakers: nil) != nil {
+            failures.append("a lone lower bound should not be treated as an exact count")
+        }
+
+        // Local-identity inference renames only the earliest-starting speaker, and only when a
+        // name is actually set — never silently invents a label.
+        let callSpeakers = [
+            SpeakerSegment(speaker: "Speaker 2", start: 10, end: 20),
+            SpeakerSegment(speaker: "Speaker 1", start: 0, end: 9),
+        ]
+        let identified = AppState.applyInferredLocalIdentity(to: callSpeakers, userName: "Alex")
+        if identified.first(where: { $0.start == 0 })?.speaker != "Alex" {
+            failures.append("the earliest-starting speaker should be renamed to the user's name")
+        }
+        if identified.first(where: { $0.start == 10 })?.speaker != "Speaker 2" {
+            failures.append("a later speaker must keep its original label")
+        }
+        if AppState.applyInferredLocalIdentity(to: callSpeakers, userName: "").map(\.speaker)
+            != callSpeakers.map(\.speaker) {
+            failures.append("an empty user name must leave speaker labels untouched")
+        }
+
+        // The diarizer's manager cache must be keyed on the full tuning, not threshold alone —
+        // an exact-count request must never silently reuse a manager built for a different count.
+        let keyAutoDetect = Diarizer.ManagerKey(threshold: 0.8, minSpeakers: nil, maxSpeakers: nil)
+        let keyExactThree = Diarizer.ManagerKey(threshold: 0.8, minSpeakers: 3, maxSpeakers: 3)
+        let keyExactFour = Diarizer.ManagerKey(threshold: 0.8, minSpeakers: 4, maxSpeakers: 4)
+        if keyAutoDetect == keyExactThree {
+            failures.append("cache key must differ between auto-detect and an exact count")
+        }
+        if keyExactThree == keyExactFour {
+            failures.append("cache key must differ between two different exact counts")
+        }
+        if keyExactThree != Diarizer.ManagerKey(threshold: 0.8, minSpeakers: 3, maxSpeakers: 3) {
+            failures.append("cache key must be equal for identical tuning")
+        }
+
+        // Dual-track plan: participantCount propagation, mic naming, and the 3+ hybrid-track path
+        // (issue 001's acceptance criteria call these out explicitly).
+        let noCountNoName = AppState.dualTrackPlan(participantCount: nil, userName: "")
+        if noCountNoName.mic != .fixed("Speaker 1") || noCountNoName.system != .fixed("Speaker 2") {
+            failures.append("no count + no name must keep today's Speaker 1/Speaker 2 default")
+        }
+        let twoWithName = AppState.dualTrackPlan(participantCount: 2, userName: "Alex")
+        if twoWithName.mic != .fixed("Alex") || twoWithName.system != .fixed("Speaker 2") {
+            failures.append("an explicit count of 2 must label the mic with the user's name and keep one remote speaker")
+        }
+        let hybridFour = AppState.dualTrackPlan(participantCount: 4, userName: "Alex")
+        if hybridFour.mic != .fixed("Alex") || hybridFour.system != .diarize(count: 3) {
+            failures.append("a count of 4 must diarize the remote track into 3 speakers (the 3+ hybrid-track path)")
+        }
+
+        // The remote track's own "Speaker 1"/"Speaker 2"/… must be offset past the mic's identity
+        // so a 3+-party call's labels never collide with each other.
+        let remoteRaw = [
+            SpeakerSegment(speaker: "Speaker 1", start: 0, end: 5),
+            SpeakerSegment(speaker: "Speaker 2", start: 5, end: 10),
+        ]
+        let remoteOffset = AppState.offsetRemoteSpeakerLabels(remoteRaw).map(\.speaker)
+        if remoteOffset != ["Speaker 2", "Speaker 3"] {
+            failures.append("remote track labels must offset past the mic's Speaker 1, got \(remoteOffset)")
+        }
+
         if failures.isEmpty {
             print("SELFTEST OK")
         } else {
@@ -750,7 +824,7 @@ enum SelfTest {
         let toolNames = Set(tools.compactMap { $0["name"] as? String })
         let expected: Set<String> = [
             "list_transcripts", "search_transcripts", "get_transcript",
-            "get_summary", "transcribe_file", "get_jobs",
+            "get_summary", "transcribe_file", "get_jobs", "list_projects",
         ]
         if !toolNames.isSuperset(of: expected) {
             failures.append("tools/list missing \(expected.subtracting(toolNames).sorted())")
@@ -860,6 +934,53 @@ enum SelfTest {
             failures.append("resources/read on a missing file should error")
         }
 
+        // Projects: file one transcript into JetBrains / Security in a real library, then filter.
+        let libraryRoot = root.appendingPathComponent("library")
+        let store = LibraryStore(root: libraryRoot)
+        let jetbrains = store.createProject(name: "JetBrains")
+        let security = store.createProject(name: "Security", parentID: jetbrains.id)
+        _ = store.createProject(name: "AI", parentID: jetbrains.id)
+        // The source sits outside `root` (the scanned recordings folder) so only the library copy is found.
+        let incoming = FileManager.default.temporaryDirectory.appendingPathComponent("transcriber-mcp-incoming-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: incoming) }
+        let secNote = incoming.appendingPathComponent("Pentest review.md")
+        do {
+            try FileManager.default.createDirectory(at: secNote.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "---\nlanguage: en\n---\n\n# Pentest review\n\n**Speaker 1**\n00:42\nThe XSS finding is fixed.\n"
+                .write(to: secNote, atomically: true, encoding: .utf8)
+            _ = try store.ingest(transcriptURL: secNote, projectID: security.id, title: "Pentest review")
+        } catch {
+            failures.append("project fixture: \(error.localizedDescription)")
+        }
+        TranscriptIndex.libraryRootOverride = libraryRoot
+
+        let projectsList = call("list_projects")
+        if !projectsList.text.contains("JetBrains / Security") || !projectsList.text.contains("\"subprojects\"") {
+            failures.append("list_projects should show the tree: \(projectsList.text)")
+        }
+        let inParent = call("list_transcripts", ["project": "jetbrains"])
+        if !inParent.text.contains("Pentest review") || inParent.text.contains("Team sync") {
+            failures.append("project filter must include subprojects and nothing else: \(inParent.text)")
+        }
+        if !inParent.text.contains("\"project\" : \"JetBrains / Security\"") {
+            failures.append("list_transcripts should report each transcript's project")
+        }
+        if call("list_transcripts", ["project": "JetBrains / AI"]).text.contains("Pentest review") {
+            failures.append("a sibling subproject must not see another's transcripts")
+        }
+        if !call("search_transcripts", ["query": "XSS", "project": "Security"]).text.contains("00:42") {
+            failures.append("search_transcripts should honour the project filter")
+        }
+        if !call("search_transcripts", ["query": "Дедлайн", "project": "Security"]).text.contains("No transcript in project") {
+            failures.append("a project-scoped search must not leak other transcripts")
+        }
+        if !call("list_transcripts", ["project": "Nope"]).isError {
+            failures.append("an unknown project should be an error")
+        }
+        if !call("get_transcript", ["title": "Pentest"]).text.contains("Project: JetBrains / Security") {
+            failures.append("get_transcript should name the project")
+        }
+
         suite.removePersistentDomain(forName: "transcriber-selftest-mcp")
         if failures.isEmpty {
             print("SELFTEST OK")
@@ -933,6 +1054,44 @@ enum SelfTest {
         store.deleteProject(project.id)
         if store.items(in: nil).count != 1 { failures.append("deleting a project must re-home its items to Unsorted") }
         if !store.projects.isEmpty { failures.append("project was not removed") }
+
+        // Subprojects: a project lists its own items plus its subprojects'; a subproject only its own.
+        let parent = store.createProject(name: "JetBrains")
+        let child = store.createProject(name: "Security", parentID: parent.id)
+        store.move(item.id, to: child.id)
+        if store.items(inTree: parent.id).count != 1 { failures.append("a project must include its subprojects' items") }
+        if !store.items(in: parent.id).isEmpty { failures.append("items(in:) must stay exact (direct items only)") }
+        if store.items(inTree: child.id).count != 1 { failures.append("a subproject must list its own items") }
+        if store.topLevelProjects.map(\.id) != [parent.id] { failures.append("a subproject must not be top-level") }
+        if store.projectPath(child.id) != "JetBrains / Security" {
+            failures.append("projectPath: \(store.projectPath(child.id))")
+        }
+        if store.index.resolveProjects("jetbrains > security").map(\.id) != [child.id]
+            || store.index.resolveProjects("SECURITY").map(\.id) != [child.id] {
+            failures.append("resolveProjects should accept a path or a bare name, case-insensitively")
+        }
+        // No cycles: a project can't move under itself or its own subproject.
+        store.setParent(parent.id, to: child.id)
+        store.setParent(parent.id, to: parent.id)
+        if store.index.project(parent.id)?.parentID != nil { failures.append("setParent allowed a cycle") }
+        // Nesting persists, and an index written before nesting existed still decodes.
+        let reopenedTree = LibraryStore(root: sandbox.appendingPathComponent("Library"))
+        if reopenedTree.index.project(child.id)?.parentID != parent.id { failures.append("parentID did not persist") }
+        let legacy = #"{"version":1,"projects":[{"id":"\#(UUID().uuidString)","name":"Old","notes":"","created":"2026-01-01T00:00:00Z"}],"items":[]}"#
+        let legacyDecoder = JSONDecoder()
+        legacyDecoder.dateDecodingStrategy = .iso8601
+        if (try? legacyDecoder.decode(LibraryIndex.self, from: Data(legacy.utf8)))?.projects.first?.parentID != nil {
+            failures.append("a pre-nesting library.json must decode with no parent")
+        }
+        // Deleting moves everything up one level: a subproject's items go to its parent, a
+        // parent's subprojects become top-level and its own items go to Unsorted.
+        store.deleteProject(child.id)
+        if store.items(in: parent.id).count != 1 { failures.append("deleting a subproject must move its items to the parent") }
+        let sibling = store.createProject(name: "AI", parentID: parent.id)
+        store.deleteProject(parent.id)
+        if store.index.project(sibling.id)?.parentID != nil { failures.append("orphaned subproject must become top-level") }
+        if store.items(in: nil).count != 1 { failures.append("deleting a parent must move its items to Unsorted") }
+        store.deleteProject(sibling.id)
 
         // Rename moves the file on disk (so search / MCP, which title by filename, stay in sync)
         // and updates the record.
@@ -1173,6 +1332,21 @@ enum SelfTest {
             print("SELFTEST FAILED: transcriptBody: \(body)"); return
         }
 
+        // Block timestamps drive click-to-play: "mm:ss" and "h:mm:ss" parse, anything else doesn't.
+        guard TranscriptIndex.seconds(fromTimeLabel: "02:36") == 156,
+              TranscriptIndex.seconds(fromTimeLabel: "1:02:36") == 3756,
+              TranscriptIndex.seconds(fromTimeLabel: "Speaker 1") == nil,
+              TranscriptIndex.seconds(fromTimeLabel: "2:3") == nil else {
+            print("SELFTEST FAILED: seconds(fromTimeLabel:)"); return
+        }
+        // Diarized blocks and the Windows app's speakerless `**mm:ss**` blocks both carry a time.
+        let parsed = TranscriptIndex.blocks(in: body + "\n\n**01:10**\nNo speaker here.")
+        guard parsed.count == 3,
+              parsed[1].speaker == "Speaker 2", parsed[1].time == "00:05", parsed[1].text == "Всё нормально, спасибо.",
+              parsed[2].speaker == nil, parsed[2].time == "01:10", parsed[2].text == "No speaker here." else {
+            print("SELFTEST FAILED: blocks(in:): \(parsed)"); return
+        }
+
         // Insert a summary, then confirm it lands after the heading and body is preserved.
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("md-\(UUID().uuidString).md")
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -1304,7 +1478,10 @@ enum SelfTest {
         let usable = await AppState.tracksUsable(mic: micURL, system: systemURL)
         print("tracks usable (both carry speech): \(usable)")
 
-        let transcribeTrack: (URL, String, @escaping (Double) -> Void) async throws -> (blocks: [TranscriptBlock], languages: [String]) = { trackURL, speaker, progress in
+        let transcribeTrack: (URL, DualTrackTranscriber.TrackSpeakerPlan, @escaping (Double) -> Void) async throws -> (blocks: [TranscriptBlock], languages: [String]) = { trackURL, plan, progress in
+            guard case .fixed(let speaker) = plan else {
+                throw RecorderError(message: "selftest-dualtrack only exercises fixed speaker plans")
+            }
             print("  [\(speaker)] converting…")
             let trackWav = try await MediaDecoder.convertToWav(input: trackURL, ffmpeg: ffmpeg)
             defer { try? FileManager.default.removeItem(at: trackWav) }

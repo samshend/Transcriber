@@ -1,6 +1,6 @@
 # 001 — macOS: participant count and local-speaker identity
 
-- **Status:** open
+- **Status:** done
 - **Priority:** P1
 - **Platform:** macOS
 - **Type:** bug / parity
@@ -67,3 +67,35 @@ plus two or more remote participants therefore collapses every remote voice into
 - Restarting the app preserves the user name.
 - Automated tests cover count propagation, diarizer cache invalidation, mic naming, mic-only
   inference, and the 3+ hybrid-track path.
+
+## Verification notes
+
+Implemented per "Intended behaviour" above: `userName`/`askParticipantCount` settings,
+`ParticipantCountSheet` prompt (recording stop + single-file add), `participantCount` threaded
+through `TranscriptionJob`/`PersistedJob`, `Diarizer`'s cache key and phantom-cleanup skip fixed,
+`DualTrackTranscriber.TrackSpeakerPlan` generalizes the system track to N speakers, and
+`AppState.applyInferredLocalIdentity`/`diarizeOffset` cover mic-only inference and 3+-party
+remote-speaker offsetting. `swift build` is clean.
+
+Queue safety: the single-file-add prompt path originally appended the job as `.queued` before the
+sheet resolved, so an already-running `start()` loop could dequeue it — with `participantCount`
+still unset — the moment the current job finished, regardless of when `start()` was next called.
+Fixed with a dedicated `JobStatus.awaitingParticipantCount` (not `.queued`, so the loop's dequeue
+filter can never match it); the job only flips to `.queued` once the prompt actually resolves.
+`stopRecordingAndTranscribe()` never had this bug — it awaits the prompt before appending the job.
+
+Prompt timing (2026-12-08): after a recording stops, the prompt now opens immediately, while the
+recording is still being finalized, instead of after saving (which could be minutes later). The
+saved job waits as `.awaitingParticipantCount`; an unanswered prompt decides automatically after a
+30 s countdown (`recordingParticipantPromptTimeout`), and touching the custom-count stepper stops
+the countdown. Dropped files keep the untimed prompt.
+
+Test coverage now includes, in `--selftest-heuristics`: `Diarizer.exactCount`, first-speaker
+identity inference, `Diarizer.ManagerKey` cache-key inequality/equality (auto-detect vs. two
+different exact counts), `AppState.dualTrackPlan` participant-count propagation and mic naming
+(no-count default, explicit count of 2, and the 3+ hybrid-track path diarizing the remote side),
+and `AppState.offsetRemoteSpeakerLabels`'s label-renumbering arithmetic.
+
+Honest gap: the acceptance criteria describing a live "play a second voice from a phone" test need
+a real Mac with a live mic/second voice, which can't be exercised headlessly here — worth doing by
+hand before fully closing this out.

@@ -6,6 +6,9 @@ struct Project: Identifiable, Codable, Hashable {
     var name: String
     var notes: String = ""
     var created: Date = Date()
+    /// The project this one is nested under (a subproject); nil for a top-level project.
+    /// Optional, so a `library.json` written before nesting existed still decodes.
+    var parentID: UUID?
 }
 
 /// One transcript in the managed library. The transcript `.md` and (optionally) a copy of the
@@ -36,6 +39,72 @@ struct LibraryIndex: Codable {
     var items: [LibraryItem] = []
 }
 
+// MARK: - Project hierarchy
+
+/// Nesting rules, shared by `LibraryStore` and the MCP process (which reads `library.json`
+/// directly). A project's view includes everything in its subprojects; a subproject shows only
+/// its own transcripts. The app only creates two levels, but these work at any depth and are
+/// cycle-safe, so a hand-edited index can't hang the sidebar.
+extension LibraryIndex {
+    func project(_ id: UUID) -> Project? { projects.first { $0.id == id } }
+
+    /// The parent that actually exists — a dangling `parentID` makes the project top-level
+    /// rather than invisible.
+    func parentID(of project: Project) -> UUID? {
+        guard let parent = project.parentID, parent != project.id, self.project(parent) != nil else { return nil }
+        return parent
+    }
+
+    var topLevelProjects: [Project] {
+        projects.filter { parentID(of: $0) == nil }.sorted { $0.created < $1.created }
+    }
+
+    func subprojects(of id: UUID) -> [Project] {
+        projects.filter { $0.id != id && parentID(of: $0) == id }.sorted { $0.created < $1.created }
+    }
+
+    /// `id` plus every project nested under it, at any depth.
+    func projectTree(_ id: UUID) -> Set<UUID> {
+        var tree: Set<UUID> = [id]
+        var frontier = [id]
+        while let next = frontier.popLast() {
+            for child in subprojects(of: next) where tree.insert(child.id).inserted {
+                frontier.append(child.id)
+            }
+        }
+        return tree
+    }
+
+    /// "JetBrains / Security". Empty for an unknown id.
+    func projectPath(_ id: UUID) -> String {
+        var names: [String] = []
+        var seen: Set<UUID> = []
+        var current = project(id)
+        while let p = current, seen.insert(p.id).inserted {
+            names.insert(p.name, at: 0)
+            current = parentID(of: p).flatMap(project)
+        }
+        return names.joined(separator: " / ")
+    }
+
+    /// Resolves a typed project reference: a full path ("JetBrains / Security", also with `>`
+    /// or `›`), else a bare name. Case- and accent-insensitive; returns every match so callers
+    /// can report ambiguity (two "Security" subprojects under different parents).
+    func resolveProjects(_ query: String) -> [Project] {
+        func normalized(_ path: String) -> String {
+            path.components(separatedBy: CharacterSet(charactersIn: "/>›"))
+                .map { TranscriptIndex.fold($0.trimmingCharacters(in: .whitespaces)) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "/")
+        }
+        let wanted = normalized(query)
+        guard !wanted.isEmpty else { return [] }
+        let byPath = projects.filter { normalized(projectPath($0.id)) == wanted }
+        if !byPath.isEmpty { return byPath }
+        return projects.filter { normalized($0.name) == wanted }
+    }
+}
+
 /// Owns the managed library: the `Library/` folder, its `library.json` index, and every
 /// mutation. The library is the source of truth for transcripts — files are copied *in* on
 /// ingest and only ever leave through `export`. Deliberately holds no reference to `AppState`
@@ -58,10 +127,21 @@ final class LibraryStore: ObservableObject {
     // MARK: - Convenience reads
 
     var projects: [Project] { index.projects.sorted { $0.created < $1.created } }
+    var topLevelProjects: [Project] { index.topLevelProjects }
     var items: [LibraryItem] { index.items.sorted { $0.modified > $1.modified } }
 
+    func subprojects(of id: UUID) -> [Project] { index.subprojects(of: id) }
+    func projectPath(_ id: UUID) -> String { index.projectPath(id) }
+
+    /// Items filed directly in `projectID` (nil == Unsorted).
     func items(in projectID: UUID?) -> [LibraryItem] {
         items.filter { $0.projectID == projectID }
+    }
+
+    /// Items in a project or any of its subprojects — what selecting a project shows.
+    func items(inTree projectID: UUID) -> [LibraryItem] {
+        let tree = index.projectTree(projectID)
+        return items.filter { $0.projectID.map(tree.contains) ?? false }
     }
 
     func transcriptURL(for item: LibraryItem) -> URL {
@@ -75,8 +155,9 @@ final class LibraryStore: ObservableObject {
     // MARK: - Projects
 
     @discardableResult
-    func createProject(name: String, notes: String = "") -> Project {
-        let project = Project(name: name.trimmingCharacters(in: .whitespaces), notes: notes)
+    func createProject(name: String, notes: String = "", parentID: UUID? = nil) -> Project {
+        let parent = parentID.flatMap { index.project($0) }?.id
+        let project = Project(name: name.trimmingCharacters(in: .whitespaces), notes: notes, parentID: parent)
         index.projects.append(project)
         save()
         return project
@@ -94,10 +175,26 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
-    /// Deleting a project keeps its transcripts — they fall back to Unsorted.
+    /// Nests `id` under `parentID` (nil == top level). Refuses to nest a project inside itself
+    /// or one of its own subprojects.
+    func setParent(_ id: UUID, to parentID: UUID?) {
+        guard let i = index.projects.firstIndex(where: { $0.id == id }) else { return }
+        if let parentID {
+            guard index.project(parentID) != nil, !index.projectTree(id).contains(parentID) else { return }
+        }
+        index.projects[i].parentID = parentID
+        save()
+    }
+
+    /// Deleting a project never loses anything: its transcripts and subprojects move up one
+    /// level — into its parent, or to Unsorted / the top level when it has none.
     func deleteProject(_ id: UUID) {
+        let parent = index.project(id).flatMap(index.parentID(of:))
         for i in index.items.indices where index.items[i].projectID == id {
-            index.items[i].projectID = nil
+            index.items[i].projectID = parent
+        }
+        for i in index.projects.indices where index.projects[i].parentID == id {
+            index.projects[i].parentID = parent
         }
         index.projects.removeAll { $0.id == id }
         save()
@@ -338,6 +435,62 @@ final class LibraryStore: ObservableObject {
     }
 
     enum LibraryError: Error { case notFound, missingFile }
+}
+
+// MARK: - Search
+
+/// Title + full-text search over library items, for the list's search field. Parsed transcripts
+/// are cached by file and modification date, so typing doesn't re-read every file per keystroke.
+final class LibrarySearch: @unchecked Sendable {
+    static let shared = LibrarySearch()
+
+    struct Hit: Sendable {
+        /// The first matching speaker turn, when the text (not just the title) matched.
+        var snippet: String?
+        var time: String?
+    }
+
+    private struct Cached {
+        let modified: Date?
+        let entry: TranscriptEntry
+        let foldedBody: String
+    }
+
+    private let lock = NSLock()
+    private var cache: [String: Cached] = [:]
+
+    func search(_ query: String, in targets: [(id: UUID, title: String, url: URL)]) -> [UUID: Hit] {
+        let needle = TranscriptIndex.fold(query)
+        guard !needle.isEmpty else { return [:] }
+        var hits: [UUID: Hit] = [:]
+        for target in targets {
+            if let cached = parsed(target.url), cached.foldedBody.contains(needle),
+               let match = TranscriptIndex.search(
+                   query: query, limit: 1, matchesPerTranscript: 1, entries: [cached.entry]
+               ).first {
+                hits[target.id] = Hit(snippet: match.snippet, time: match.time)
+            } else if TranscriptIndex.fold(target.title).contains(needle) {
+                hits[target.id] = Hit()
+            }
+        }
+        return hits
+    }
+
+    private func parsed(_ url: URL) -> Cached? {
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        lock.lock()
+        if let hit = cache[url.path], hit.modified == modified {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+        guard let entry = TranscriptIndex.load(url) else { return nil }
+        let fresh = Cached(modified: modified, entry: entry, foldedBody: TranscriptIndex.fold(entry.body))
+        lock.lock()
+        cache[url.path] = fresh
+        lock.unlock()
+        return fresh
+    }
 }
 
 private extension String {

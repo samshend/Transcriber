@@ -66,6 +66,12 @@ struct SettingsView: View {
 
     private var speakersTab: some View {
         Form {
+            Section("You") {
+                TextField("Your name", text: $app.userName)
+                Text("Used to label your own side of a call recorded with this app, instead of a generic \"Speaker 1\".")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Speakers") {
                 Toggle("Detect who is speaking in recordings", isOn: $app.diarizeRecordings)
                 Toggle("Detect who is speaking in added files", isOn: $app.diarizeImported)
@@ -258,6 +264,13 @@ struct SettingsView: View {
                         .truncationMode(.middle)
                     Button("Choose…") { chooseRecordingsFolder() }
                 }
+            }
+
+            Section("Speaker count") {
+                Toggle("Ask how many people were on a call", isOn: $app.askParticipantCount)
+                Text("Right after a recording ends (or a single file is added), asks how many people spoke — helps label speakers correctly on calls with more than two people. Turn off to always decide automatically, as before.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Stop recording automatically") {

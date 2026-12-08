@@ -14,25 +14,34 @@ enum DualTrackTranscriber {
         let languages: [String]
     }
 
-    /// `transcribeTrack(wav, speaker, onProgress)` transcribes one isolated track and returns
-    /// its blocks (all attributed to `speaker`) plus the languages it detected. The two tracks
-    /// are transcribed sequentially — they share one whisper-server / the CPU — then merged.
-    /// Each track drives the first/second half of the overall progress bar.
+    /// How a track's speakers should be labeled. `.fixed` treats the whole track as one known
+    /// voice (today's behaviour: the mic is the local user, a 2-party system track is "the
+    /// other side"). `.diarize` splits the track into `count` voices — used for the system
+    /// track when 3+ participants were on the call, since it then holds more than one voice.
+    enum TrackSpeakerPlan: Equatable {
+        case fixed(String)
+        case diarize(count: Int)
+    }
+
+    /// `transcribeTrack(wav, plan, onProgress)` transcribes one isolated track under the given
+    /// plan and returns its blocks plus the languages it detected. The two tracks are
+    /// transcribed sequentially — they share one whisper-server / the CPU — then merged. Each
+    /// track drives the first/second half of the overall progress bar.
     static func transcribe(
         micWav: URL,
         systemWav: URL,
-        micSpeaker: String = "Speaker 1",
-        systemSpeaker: String = "Speaker 2",
+        mic: TrackSpeakerPlan = .fixed("Speaker 1"),
+        system: TrackSpeakerPlan = .fixed("Speaker 2"),
         onProgress: ((Double) -> Void)? = nil,
-        transcribeTrack: (_ wav: URL, _ speaker: String, _ onProgress: @escaping (Double) -> Void) async throws -> (blocks: [TranscriptBlock], languages: [String])
+        transcribeTrack: (_ wav: URL, _ plan: TrackSpeakerPlan, _ onProgress: @escaping (Double) -> Void) async throws -> (blocks: [TranscriptBlock], languages: [String])
     ) async throws -> Output {
-        let mic = try await transcribeTrack(micWav, micSpeaker) { onProgress?($0 * 0.5) }
-        let system = try await transcribeTrack(systemWav, systemSpeaker) { onProgress?(0.5 + $0 * 0.5) }
+        let micResult = try await transcribeTrack(micWav, mic) { onProgress?($0 * 0.5) }
+        let systemResult = try await transcribeTrack(systemWav, system) { onProgress?(0.5 + $0 * 0.5) }
         onProgress?(1.0)
-        let merged = mergeByTimeline(mic.blocks, system.blocks)
+        let merged = mergeByTimeline(micResult.blocks, systemResult.blocks)
         let languages = mergeLanguages(
-            mic: mic.blocks, micLangs: mic.languages,
-            system: system.blocks, systemLangs: system.languages
+            mic: micResult.blocks, micLangs: micResult.languages,
+            system: systemResult.blocks, systemLangs: systemResult.languages
         )
         return Output(blocks: merged, languages: languages)
     }

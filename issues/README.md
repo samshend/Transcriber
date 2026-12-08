@@ -14,7 +14,7 @@ the macOS and Windows implementation chats.
 
 | ID | Status | Priority | Platforms | Title |
 |---|---|---|---|---|
-| [001](001-macos-speaker-count-and-local-identity.md) | open | P1 | macOS | Respect participant count and identify the local speaker |
+| [001](001-macos-speaker-count-and-local-identity.md) | done | P1 | macOS | Respect participant count and identify the local speaker |
 | [002](002-windows-speaker-echo-and-timestamps.md) | open | P1 | Windows | Reduce speaker echo and correct transcript timing |
 
 ## Adding an issue

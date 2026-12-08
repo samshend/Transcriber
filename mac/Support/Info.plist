@@ -4,41 +4,39 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
-	<key>CFBundleExecutable</key>
+	<key>CFBundleDisplayName</key>
 	<string>Transcriber</string>
-	<key>CFBundleIdentifier</key>
-	<string>com.samshend.transcriber</string>
-	<!-- Only standard HTTPS (model download) — exempt encryption. Skips the
-	     export-compliance question on every TestFlight/App Store submission. -->
-	<key>ITSAppUsesNonExemptEncryption</key>
-	<false/>
-	<key>CFBundleInfoDictionaryVersion</key>
-	<string>6.0</string>
-	<key>CFBundleName</key>
+	<key>CFBundleExecutable</key>
 	<string>Transcriber</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
-	<key>CFBundleDisplayName</key>
+	<key>CFBundleIdentifier</key>
+	<string>com.samshend.transcriber</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
 	<string>Transcriber</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
-	<key>LSMinimumSystemVersion</key>
-	<string>14.4</string>
+	<string>3</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.4</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Transcriber checks your browser's open tabs to notice when a meeting ends, so it can remind you to stop recording.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Transcriber can capture system audio during online calls so the other side of the conversation is transcribed too.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Transcriber records meetings and voice notes with the microphone so it can transcribe them.</string>
-	<key>NSAudioCaptureUsageDescription</key>
-	<string>Transcriber can capture system audio during online calls so the other side of the conversation is transcribed too.</string>
-	<key>NSAppleEventsUsageDescription</key>
-	<string>Transcriber checks your browser's open tabs to notice when a meeting ends, so it can remind you to stop recording.</string>
 </dict>
 </plist>

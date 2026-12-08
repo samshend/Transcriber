@@ -169,6 +169,70 @@ struct LevelMeter: View {
     }
 }
 
+/// Asks how many people were on a call/recording, right before it's queued for transcription.
+/// Driven by `AppState.participantCountRequest` (a `.sheet(item:)`, not a boolean), since the
+/// request originates from `AppState` itself (after a recording finishes, or a single file is
+/// dropped in) rather than from a button here. "Skip" resolves to `nil`, which reproduces
+/// today's exact auto-detected behaviour.
+struct ParticipantCountSheet: View {
+    /// When set, `AppState` decides automatically at this moment; the sheet just shows the countdown.
+    var autoDecideAt: Date? = nil
+    let onSelect: (Int?) -> Void
+    /// Called when the user starts adjusting a custom count, to stop the countdown.
+    var onStartChoosing: () -> Void = {}
+    @Environment(\.dismiss) private var dismiss
+    @State private var customCount: Int = 4
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("How many people are on this call?")
+                .font(.headline)
+            Text("Helps label speakers correctly, especially with more than two people. You can always fix names afterwards with Rename Speakers.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 10) {
+                Button("Just me") { choose(1) }
+                Button("2") { choose(2) }
+                Button("3") { choose(3) }
+            }
+            .buttonStyle(.bordered)
+
+            HStack(spacing: 10) {
+                Text("4 or more:")
+                Stepper(value: $customCount, in: 4...20) {
+                    Text("\(customCount)").monospacedDigit().frame(minWidth: 24)
+                }
+                .onChange(of: customCount) { onStartChoosing() }
+                Button("Use \(customCount)") { choose(customCount) }
+                    .buttonStyle(.bordered)
+            }
+
+            HStack {
+                if let autoDecideAt {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let left = max(0, Int(autoDecideAt.timeIntervalSince(context.date).rounded(.up)))
+                        Text("Deciding automatically in \(left) s")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button("Skip — decide automatically") { choose(nil) }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 400)
+    }
+
+    private func choose(_ count: Int?) {
+        onSelect(count)
+        dismiss()
+    }
+}
+
 /// Renames the transcript `.md` file on disk.
 struct RenameFileSheet: View {
     let currentName: String

@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		017A15EF1B1504651F246755 /* SystemAudioTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C32273FEA6C35E19335EA4B /* SystemAudioTap.swift */; };
+		0316E016F53C5E64150833D0 /* PCMAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A16527E9F71FE93D6F6363 /* PCMAnalysis.swift */; };
 		05CC353783C498F2E1E515A5 /* LLMModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9B3A8BCD3C504E4BB1D59D7 /* LLMModel.swift */; };
 		05D6FED2A9F534B2E55A270C /* TranscriptMerger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 395DF98173BF0FCB3ED31555 /* TranscriptMerger.swift */; };
 		0BBF50826D4AF5C99BCAF699 /* MultilingualTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2586011B2B1358D86CBAA59 /* MultilingualTranscriber.swift */; };
@@ -43,6 +44,7 @@
 		E6D644D939E04110570A23A2 /* Job.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE6C64E1B53415DCE0790C57 /* Job.swift */; };
 		E787BC164B46886ECA8791C0 /* RecordingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCDA4A3C48032A22548CAB36 /* RecordingViews.swift */; };
 		E9955166E0C82A1720CE0240 /* Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68576F09FD525EBBE108DF52 /* Log.swift */; };
+		EEAB07E5D929F26899017886 /* MediaDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB4C7A351C5CB3D5083D8675 /* MediaDecoder.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -66,6 +68,7 @@
 		931E333C5E1C089DA3578653 /* MCPServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServer.swift; sourceTree = "<group>"; };
 		956E020C82DC9B588D87EE09 /* Shell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shell.swift; sourceTree = "<group>"; };
 		9ED154220C5F3D50F7F26D02 /* Engine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Engine.swift; sourceTree = "<group>"; };
+		A0A16527E9F71FE93D6F6363 /* PCMAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCMAnalysis.swift; sourceTree = "<group>"; };
 		A63299A9AD392AEB2B69FDD8 /* WhisperServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperServer.swift; sourceTree = "<group>"; };
 		A9B3A8BCD3C504E4BB1D59D7 /* LLMModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMModel.swift; sourceTree = "<group>"; };
 		AE27EA95AA314FF67D2457E2 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
@@ -76,6 +79,7 @@
 		CE84E266653051B4B574D2B6 /* Inbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Inbox.swift; sourceTree = "<group>"; };
 		D2586011B2B1358D86CBAA59 /* MultilingualTranscriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultilingualTranscriber.swift; sourceTree = "<group>"; };
 		D5B76BB4EBDFD120F68CBC7B /* Transcriber.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Transcriber.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DB4C7A351C5CB3D5083D8675 /* MediaDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaDecoder.swift; sourceTree = "<group>"; };
 		DE6C64E1B53415DCE0790C57 /* Job.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Job.swift; sourceTree = "<group>"; };
 		E738CCD862BD0BD81FAEF62E /* Languages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Languages.swift; sourceTree = "<group>"; };
 		E8B98F1E46AC2EED0BFB5B1C /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
@@ -126,12 +130,14 @@
 				68576F09FD525EBBE108DF52 /* Log.swift */,
 				F0A2A732D3CAF3CDF6C60F3F /* MarkdownWriter.swift */,
 				931E333C5E1C089DA3578653 /* MCPServer.swift */,
+				DB4C7A351C5CB3D5083D8675 /* MediaDecoder.swift */,
 				E8E2E27F0B8D65B7414FFA25 /* MeetingDetection.swift */,
 				B63A7078453C84A081B05391 /* MeetingNotifier.swift */,
 				2AC42D5DE5DD59FA49C13E1E /* MeetingWatcher.swift */,
 				4E6C62071ABEC88EE2A844F9 /* MixedLanguageRepair.swift */,
 				50CCFCF6E14D9FC54B234679 /* ModelManager.swift */,
 				D2586011B2B1358D86CBAA59 /* MultilingualTranscriber.swift */,
+				A0A16527E9F71FE93D6F6363 /* PCMAnalysis.swift */,
 				BCDA4A3C48032A22548CAB36 /* RecordingViews.swift */,
 				AE27EA95AA314FF67D2457E2 /* SelfTest.swift */,
 				B3606231216878DA36BAB4FD /* SettingsView.swift */,
@@ -286,12 +292,14 @@
 				E9955166E0C82A1720CE0240 /* Log.swift in Sources */,
 				3ECEF7F773374C5AA66F29F2 /* MCPServer.swift in Sources */,
 				689B6332B9DB9FC59B720363 /* MarkdownWriter.swift in Sources */,
+				EEAB07E5D929F26899017886 /* MediaDecoder.swift in Sources */,
 				92B575D56C6DAFB833F0F3D3 /* MeetingDetection.swift in Sources */,
 				30AB681CB8BAA4BB40FD345C /* MeetingNotifier.swift in Sources */,
 				C9399F7D71595B5F363DEFF2 /* MeetingWatcher.swift in Sources */,
 				9262A4894DA5AE431BF31B7B /* MixedLanguageRepair.swift in Sources */,
 				2D0E25DAADB2DF1EB122B7CD /* ModelManager.swift in Sources */,
 				0BBF50826D4AF5C99BCAF699 /* MultilingualTranscriber.swift in Sources */,
+				0316E016F53C5E64150833D0 /* PCMAnalysis.swift in Sources */,
 				E787BC164B46886ECA8791C0 /* RecordingViews.swift in Sources */,
 				C70A747025787C9769B76C2A /* SelfTest.swift in Sources */,
 				8F7A196B6CFB316BD21435D4 /* SettingsView.swift in Sources */,
@@ -315,7 +323,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Support/Transcriber-AppStore.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Support/Info.plist;
@@ -337,7 +345,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Support/Transcriber-AppStore.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Support/Info.plist;

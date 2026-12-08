@@ -79,18 +79,23 @@ enum TranscriptIndex {
     /// Transcript `.md` files stored in the managed library (the source of truth for finished
     /// transcripts). The MCP server runs in its own process, so it reads `library.json` directly.
     static func libraryTranscripts() -> [URL] {
+        guard let index = libraryIndex() else { return [] }
+        return index.items.map(libraryURL)
+    }
+
+    /// The library's `library.json`, decoded — projects and which transcript sits where.
+    static func libraryIndex() -> LibraryIndex? {
         let indexURL = libraryRoot.appendingPathComponent("library.json")
-        guard let data = try? Data(contentsOf: indexURL),
-              let index = try? { () -> LibraryIndex in
-                  let decoder = JSONDecoder()
-                  decoder.dateDecodingStrategy = .iso8601
-                  return try decoder.decode(LibraryIndex.self, from: data)
-              }() else { return [] }
-        return index.items.map {
-            libraryRoot
-                .appendingPathComponent($0.id.uuidString, isDirectory: true)
-                .appendingPathComponent($0.transcriptFile)
-        }
+        guard let data = try? Data(contentsOf: indexURL) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(LibraryIndex.self, from: data)
+    }
+
+    static func libraryURL(for item: LibraryItem) -> URL {
+        libraryRoot
+            .appendingPathComponent(item.id.uuidString, isDirectory: true)
+            .appendingPathComponent(item.transcriptFile)
     }
 
     // MARK: - Discovery
@@ -248,17 +253,28 @@ enum TranscriptIndex {
             let trimmed = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, !trimmed.hasPrefix("# ") else { return nil }
             let lines = trimmed.components(separatedBy: "\n")
-            if lines.count >= 3,
-               lines[0].hasPrefix("**"), lines[0].hasSuffix("**"), lines[0].count > 4,
-               lines[1].range(of: #"^\d{1,2}:\d{2}(:\d{2})?$"#, options: .regularExpression) != nil {
+            let bold = lines[0].hasPrefix("**") && lines[0].hasSuffix("**") && lines[0].count > 4
+            let label = bold ? String(lines[0].dropFirst(2).dropLast(2)) : ""
+            if bold, lines.count >= 3, seconds(fromTimeLabel: lines[1]) != nil {
                 return TranscriptBlockRef(
-                    speaker: String(lines[0].dropFirst(2).dropLast(2)),
+                    speaker: label,
                     time: lines[1],
                     text: lines.dropFirst(2).joined(separator: "\n")
                 )
             }
+            // Speakerless blocks (the Windows app's undiarized output): `**02:36**` / text.
+            if bold, lines.count >= 2, seconds(fromTimeLabel: label) != nil {
+                return TranscriptBlockRef(speaker: nil, time: label, text: lines.dropFirst().joined(separator: "\n"))
+            }
             return TranscriptBlockRef(speaker: nil, time: nil, text: trimmed)
         }
+    }
+
+    /// Parses a block timestamp ("02:36" or "1:02:36") into seconds; nil if it isn't one.
+    static func seconds(fromTimeLabel label: String) -> Double? {
+        guard label.range(of: #"^\d{1,2}:\d{2}(:\d{2})?$"#, options: .regularExpression) != nil else { return nil }
+        let parts = label.split(separator: ":").compactMap { Double($0) }
+        return parts.reduce(0) { $0 * 60 + $1 }
     }
 
     // MARK: - Search

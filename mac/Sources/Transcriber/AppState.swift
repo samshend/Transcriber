@@ -17,6 +17,16 @@ enum LibrarySelection: Hashable {
     case project(UUID)
 }
 
+/// A pending "how many people were on this call?" prompt. `id` is fixed rather than per-request
+/// since only one can ever be on screen at a time; `.sheet(item:)` just needs non-nil identity.
+struct ParticipantCountRequest: Identifiable {
+    let id = UUID()
+    /// When set, the prompt answers "decide automatically" by itself at this moment (the sheet
+    /// shows a countdown). Cleared once the user starts choosing a custom count.
+    var autoDecideAt: Date?
+    let onSelect: (Int?) -> Void
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published var jobs: [TranscriptionJob] = [] {
@@ -54,6 +64,11 @@ final class AppState: ObservableObject {
     @Published var suggestRecording: Bool { didSet { defaults.set(suggestRecording, forKey: "suggestRecording") } }
     @Published var allowedLanguages: Set<String> { didSet { defaults.set(Array(allowedLanguages), forKey: "allowedLanguages") } }
     @Published var recordingsFolderPath: String { didSet { defaults.set(recordingsFolderPath, forKey: "recordingsFolderPath") } }
+    /// The local user's own name, used to label their side of a call instead of a generic
+    /// "Speaker 1". Empty means "don't guess" — every existing label stays unchanged.
+    @Published var userName: String { didSet { defaults.set(userName, forKey: "userName") } }
+    /// Whether to ask how many people were on a call right after it's recorded/imported.
+    @Published var askParticipantCount: Bool { didSet { defaults.set(askParticipantCount, forKey: "askParticipantCount") } }
     /// Optional user-chosen ffmpeg binary — the "plugin" path for formats AVFoundation can't
     /// read (ogg/opus, mkv/webm/avi, wma, amr...). Checked ahead of the Homebrew/system
     /// auto-detection in `refreshTools()`. Empty means "auto-detect only".
@@ -70,6 +85,9 @@ final class AppState: ObservableObject {
     @Published var automationPermissionDenied = false
     /// Short, self-dismissing status line (assistant hand-offs, MCP requests).
     @Published var toast: String?
+    /// Drives the `ParticipantCountSheet`. Non-nil while a recording/import is waiting to be
+    /// told how many people were on the call; `.sheet(item:)` in ContentView presents it.
+    @Published var participantCountRequest: ParticipantCountRequest?
 
     let modelManager = ModelManager()
     let recorder = AudioRecorder()
@@ -137,6 +155,8 @@ final class AppState: ObservableObject {
         allowedLanguages = Set(defaults.stringArray(forKey: "allowedLanguages") ?? [])
         recordingsFolderPath = defaults.string(forKey: "recordingsFolderPath") ?? ""
         customFFmpegPath = defaults.string(forKey: "customFFmpegPath") ?? ""
+        userName = defaults.string(forKey: "userName") ?? ""
+        askParticipantCount = defaults.object(forKey: "askParticipantCount") as? Bool ?? true
         refreshTools()
 
         // The job list is now only the transient processing queue; finished transcripts live
@@ -486,13 +506,14 @@ final class AppState: ObservableObject {
 
     // MARK: - Projects
 
-    func createProject(name: String) {
-        let project = library.createProject(name: name)
+    func createProject(name: String, notes: String = "", parentID: UUID? = nil) {
+        let project = library.createProject(name: name, notes: notes, parentID: parentID)
         selection = .project(project.id)
     }
 
     func renameProject(_ id: UUID, to name: String) { library.renameProject(id, to: name) }
     func setProjectNotes(_ id: UUID, notes: String) { library.setNotes(id, notes: notes) }
+    func setProjectParent(_ id: UUID, to parentID: UUID?) { library.setParent(id, to: parentID) }
 
     func deleteProject(_ id: UUID) {
         if case .project(id) = selection { selection = .all }
@@ -626,8 +647,79 @@ final class AppState: ObservableObject {
         // Open the progress panel on the new job right away, so the user sees it working
         // instead of having to go find and click the row themselves.
         if let first = newJobs.first { selectedItemID = first.id }
-        start()
+
+        // Only prompt for a single dropped/added file — a shared count rarely applies to a
+        // batch of unrelated files, and multi-file batches keep today's silent-auto behavior.
+        if newJobs.count == 1, diarizeImported, let jobID = newJobs.first?.id {
+            // The job already sits in `jobs` (for immediate UI selection above), but must not
+            // be `.queued` yet: the processing loop in `start()` dequeues any `.queued` job
+            // whenever it's free, including mid-batch while another job is already running —
+            // deferring only the *call* to `start()` would not stop that loop from grabbing
+            // this job with `participantCount` still unset. `.awaitingParticipantCount` is
+            // never dequeued, so the job is safe until the prompt actually resolves.
+            updateJob(jobID) { $0.status = .awaitingParticipantCount }
+            Task {
+                let count = await requestParticipantCount()
+                updateJob(jobID) {
+                    $0.participantCount = count
+                    $0.status = .queued
+                }
+                start()
+            }
+        } else {
+            start()
+        }
     }
+
+    /// Presents `ParticipantCountSheet` and suspends until answered. Returns `nil` both when the
+    /// user picks "Skip" and when the feature is turned off in Settings — either way, today's
+    /// unchanged "decide automatically" behaviour.
+    ///
+    /// With `autoDecideAfter`, an unanswered prompt resolves to `nil` by itself — the timer lives
+    /// here rather than in the sheet so it fires even when the window isn't on screen.
+    private func requestParticipantCount(autoDecideAfter: TimeInterval? = nil) async -> Int? {
+        guard askParticipantCount, !Task.isCancelled else { return nil }
+        // Only one prompt can be on screen; settle an older one automatically instead of leaking it.
+        resolveParticipantCount(nil)
+        return await withCheckedContinuation { continuation in
+            participantCountContinuation = continuation
+            participantCountRequest = ParticipantCountRequest(
+                autoDecideAt: autoDecideAfter.map { Date().addingTimeInterval($0) }
+            ) { [weak self] count in
+                self?.resolveParticipantCount(count)
+            }
+            if let autoDecideAfter {
+                participantCountTimeout = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(autoDecideAfter * 1_000_000_000))
+                    guard !Task.isCancelled else { return }
+                    self?.resolveParticipantCount(nil)
+                }
+            }
+        }
+    }
+
+    private var participantCountContinuation: CheckedContinuation<Int?, Never>?
+    private var participantCountTimeout: Task<Void, Never>?
+
+    /// Answers the open participant-count prompt (if any) and closes its sheet. Idempotent.
+    private func resolveParticipantCount(_ count: Int?) {
+        participantCountTimeout?.cancel()
+        participantCountTimeout = nil
+        participantCountRequest = nil
+        participantCountContinuation?.resume(returning: count)
+        participantCountContinuation = nil
+    }
+
+    /// The user started choosing a custom count: stop the auto-decide countdown.
+    func holdParticipantCountPrompt() {
+        guard participantCountRequest?.autoDecideAt != nil else { return }
+        participantCountTimeout?.cancel()
+        participantCountTimeout = nil
+        participantCountRequest?.autoDecideAt = nil
+    }
+
+    /// How long the post-recording prompt waits for an answer before deciding automatically.
+    private static let recordingParticipantPromptTimeout: TimeInterval = 30
 
     // MARK: - Recording
 
@@ -649,11 +741,21 @@ final class AppState: ObservableObject {
 
     func stopRecordingAndTranscribe() {
         stopMeetingWatch()
+        let asksParticipantCount = diarizeRecordings && askParticipantCount
         Task {
+            // Ask right away, while the recording is still being finalized — not minutes later
+            // once it's saved. Left unanswered, it decides automatically after a short countdown.
+            let participantCount: Task<Int?, Never>? = asksParticipantCount
+                ? Task { await self.requestParticipantCount(autoDecideAfter: Self.recordingParticipantPromptTimeout) }
+                : nil
             do {
                 let recording = try await recorder.finish(ffmpeg: ffmpegURL, keepSourceTracks: keepSourceTracks)
                 var job = TranscriptionJob(sourceURL: recording.url, diarize: diarizeRecordings)
                 job.recordingWarning = recording.warning
+                job.isRecording = true
+                // Show the saved recording now; it joins the queue once the prompt is settled
+                // (`.awaitingParticipantCount` is never dequeued — see `add(urls:)`).
+                if participantCount != nil { job.status = .awaitingParticipantCount }
                 jobs.append(job)
                 selectedItemID = job.id
                 // Don't interrupt with a scary alert when the capture had a hiccup:
@@ -662,8 +764,21 @@ final class AppState: ObservableObject {
                 // diagnostics — it flows into the `recording_warning:` frontmatter and
                 // shows as a quiet indicator in the Library (LibraryView).
                 showToast("Recording saved as \(recording.url.lastPathComponent).")
+                if let participantCount {
+                    let count = await participantCount.value
+                    updateJob(job.id) {
+                        $0.participantCount = count
+                        $0.status = .queued
+                    }
+                }
                 start()
             } catch {
+                // Nothing to transcribe: close the question so it doesn't sit over the error.
+                // Cancelling covers a prompt that hasn't opened yet; resolving, one already open.
+                if let participantCount {
+                    participantCount.cancel()
+                    resolveParticipantCount(nil)
+                }
                 alertMessage = "Could not finish the recording: \(error.localizedDescription)"
             }
         }
@@ -972,7 +1087,7 @@ final class AppState: ObservableObject {
     /// and the queue moves on to the next file instead of halting entirely.
     func cancel(_ job: TranscriptionJob) {
         switch job.status {
-        case .queued:
+        case .awaitingParticipantCount, .queued:
             jobs.removeAll { $0.id == job.id }
         case .converting, .transcribing, .diarizing:
             guard !cancelledJobIDs.contains(job.id) else { return }
@@ -1082,16 +1197,25 @@ final class AppState: ObservableObject {
                 let serverBinary = Tools.find("whisper-server")
                 let allowed = Languages.ordered(allowedLanguages)
                 let mixDuration = duration
-                let transcribeTrack: (URL, String, @escaping (Double) -> Void) async throws -> (blocks: [TranscriptBlock], languages: [String]) = { trackURL, speaker, trackProgress in
+                let (micPlan, systemPlan) = Self.dualTrackPlan(
+                    participantCount: job.participantCount, userName: userName
+                )
+                let transcribeTrack: (URL, DualTrackTranscriber.TrackSpeakerPlan, @escaping (Double) -> Void) async throws -> (blocks: [TranscriptBlock], languages: [String]) = { trackURL, plan, trackProgress in
                     let trackWav = try await MediaDecoder.convertToWav(
                         input: trackURL, ffmpeg: ffmpeg, registerReader: registerReader, registerProcess: registerProcess
                     )
                     defer { try? FileManager.default.removeItem(at: trackWav) }
                     if useMultilingual, let serverBinary {
-                        let trackDuration = await MediaDecoder.duration(of: trackWav) ?? mixDuration ?? 0
-                        let whole = [SpeakerSegment(speaker: speaker, start: 0, end: max(trackDuration, 0.1))]
+                        let speakers: [SpeakerSegment]
+                        switch plan {
+                        case .fixed(let speaker):
+                            let trackDuration = await MediaDecoder.duration(of: trackWav) ?? mixDuration ?? 0
+                            speakers = [SpeakerSegment(speaker: speaker, start: 0, end: max(trackDuration, 0.1))]
+                        case .diarize(let count):
+                            speakers = try await Self.diarizeOffset(wavURL: trackWav, count: count)
+                        }
                         let out = try await MultilingualTranscriber.transcribe(
-                            wav: trackWav, speakers: whole, model: modelURL,
+                            wav: trackWav, speakers: speakers, model: modelURL,
                             serverBinary: serverBinary, allowedLanguages: allowed,
                             initialPrompt: vocabulary,
                             isCancelled: { [weak self] in self?.isCancelRequested(id) ?? true },
@@ -1099,21 +1223,29 @@ final class AppState: ObservableObject {
                         )
                         return (out.blocks, out.languages)
                     }
-                    // Fixed language, or no whisper-server: transcribe the whole track as one
-                    // speaker. TranscriptMerger coalesces its segments into readable blocks.
+                    // Fixed language, or no whisper-server: transcribe the whole track through
+                    // whisper-cli, then split it by the speaker plan.
                     let transcription = try await Whisper.transcribeSegments(
                         wav: trackWav, model: modelURL, language: languageCode, cli: whisper,
                         vadModel: vadModel, initialPrompt: vocabulary, register: registerProcess,
                         onProgress: trackProgress
                     )
-                    let whole = [SpeakerSegment(speaker: speaker, start: 0, end: .greatestFiniteMagnitude)]
-                    let blocks = TranscriptMerger.merge(whisper: transcription.segments, speakers: whole)
+                    let speakers: [SpeakerSegment]
+                    switch plan {
+                    case .fixed(let speaker):
+                        speakers = [SpeakerSegment(speaker: speaker, start: 0, end: .greatestFiniteMagnitude)]
+                    case .diarize(let count):
+                        speakers = try await Self.diarizeOffset(wavURL: trackWav, count: count)
+                    }
+                    let blocks = TranscriptMerger.merge(whisper: transcription.segments, speakers: speakers)
                     let langs = transcription.language.map { [MultilingualTranscriber.languageCode($0) ?? $0] } ?? []
                     return (blocks, langs)
                 }
                 let output = try await DualTrackTranscriber.transcribe(
                     micWav: dualTracks.mic,
                     systemWav: dualTracks.system,
+                    mic: micPlan,
+                    system: systemPlan,
                     onProgress: onProgress,
                     transcribeTrack: transcribeTrack
                 )
@@ -1155,7 +1287,18 @@ final class AppState: ObservableObject {
                 // Multilingual path: diarize first, then transcribe chunk by chunk so
                 // each speaker turn gets its own language detection (EN → RU switches).
                 updateJob(id) { $0.status = .diarizing }
-                let speakers = try await Diarizer.shared.diarize(wavURL: wav)
+                var speakers = try await Diarizer.shared.diarize(
+                    wavURL: wav,
+                    minSpeakers: job.participantCount,
+                    maxSpeakers: job.participantCount
+                )
+                // Only an app-made recording, never an imported/mixed file, can assume "the
+                // earliest voice is the user" — there's no such assumption to make otherwise.
+                var identityFrontmatter = ""
+                if job.isRecording, job.participantCount != nil, !userName.isEmpty {
+                    speakers = Self.applyInferredLocalIdentity(to: speakers, userName: userName)
+                    identityFrontmatter = "local_identity: inferred\n"
+                }
                 if isCancelRequested(id) {
                     updateJob(id) { $0.status = .cancelled }
                     return
@@ -1186,7 +1329,7 @@ final class AppState: ObservableObject {
                     modelID: model.id,
                     language: output.languages.isEmpty ? "auto" : output.languages.joined(separator: ", "),
                     directory: workDir,
-                    extraFrontmatter: captureWarning
+                    extraFrontmatter: captureWarning + identityFrontmatter
                 )
             } else if job.diarize {
                 let transcription = try await Whisper.transcribeSegments(
@@ -1207,7 +1350,16 @@ final class AppState: ObservableObject {
                     return
                 }
                 updateJob(id) { $0.status = .diarizing }
-                let speakers = try await Diarizer.shared.diarize(wavURL: wav)
+                var speakers = try await Diarizer.shared.diarize(
+                    wavURL: wav,
+                    minSpeakers: job.participantCount,
+                    maxSpeakers: job.participantCount
+                )
+                var identityFrontmatter = ""
+                if job.isRecording, job.participantCount != nil, !userName.isEmpty {
+                    speakers = Self.applyInferredLocalIdentity(to: speakers, userName: userName)
+                    identityFrontmatter = "local_identity: inferred\n"
+                }
                 let blocks = TranscriptMerger.merge(whisper: transcription.segments, speakers: speakers)
                 outputURL = try MarkdownWriter.writeDiarized(
                     blocks: blocks,
@@ -1216,7 +1368,7 @@ final class AppState: ObservableObject {
                     modelID: model.id,
                     language: transcription.language ?? languageCode,
                     directory: workDir,
-                    extraFrontmatter: captureWarning
+                    extraFrontmatter: captureWarning + identityFrontmatter
                 )
             } else {
                 let text = try await Whisper.transcribe(
@@ -1288,6 +1440,54 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Picks the mic/system speaker plan for the dual-track branch from the user's saved name
+    /// and the participant count they gave (if any). Anything past 2 participants means the
+    /// remote/system track itself holds more than one voice (e.g. a 3-way call with one person
+    /// on each side of the app plus one more caller). Nil/auto and the explicit "2" case both
+    /// give a remote count of 1, i.e. today's behaviour, unchanged. Pure and unit-testable —
+    /// kept separate from `process(_:)`, which also has to build the real transcriber closures.
+    nonisolated static func dualTrackPlan(
+        participantCount: Int?, userName: String
+    ) -> (mic: DualTrackTranscriber.TrackSpeakerPlan, system: DualTrackTranscriber.TrackSpeakerPlan) {
+        let remoteCount = max((participantCount ?? 2) - 1, 1)
+        let mic: DualTrackTranscriber.TrackSpeakerPlan = .fixed(userName.isEmpty ? "Speaker 1" : userName)
+        let system: DualTrackTranscriber.TrackSpeakerPlan = remoteCount > 1
+            ? .diarize(count: remoteCount)
+            : .fixed("Speaker 2")
+        return (mic, system)
+    }
+
+    /// Diarizes a track into exactly `count` voices and renumbers them starting at "Speaker 2"
+    /// — offset past the mic side's own "Speaker 1"/name, so a 3+-party call's remote voices
+    /// never collide with the mic's identity.
+    nonisolated static func diarizeOffset(wavURL: URL, count: Int) async throws -> [SpeakerSegment] {
+        let raw = try await Diarizer.shared.diarize(wavURL: wavURL, minSpeakers: count, maxSpeakers: count)
+        return Self.offsetRemoteSpeakerLabels(raw)
+    }
+
+    /// The renumbering itself, pulled out of `diarizeOffset` so it's testable without a real
+    /// diarizer call: "Speaker 1"/"Speaker 2"/… from the remote track becomes "Speaker 2"/
+    /// "Speaker 3"/…, past the mic side's own "Speaker 1"/name.
+    nonisolated static func offsetRemoteSpeakerLabels(_ segments: [SpeakerSegment]) -> [SpeakerSegment] {
+        segments.map { segment in
+            let n = Int(segment.speaker.split(separator: " ").last ?? "") ?? 1
+            return SpeakerSegment(speaker: "Speaker \(n + 1)", start: segment.start, end: segment.end)
+        }
+    }
+
+    /// Guesses which diarized speaker is the local user — the earliest-starting one — and
+    /// renames it to `userName`. Only sound for the app's own recordings (see call sites, which
+    /// gate this on `job.isRecording`): an imported/mixed file gives no reason to believe the
+    /// earliest voice is the local user.
+    nonisolated static func applyInferredLocalIdentity(to segments: [SpeakerSegment], userName: String) -> [SpeakerSegment] {
+        guard !userName.isEmpty, let earliest = segments.min(by: { $0.start < $1.start })?.speaker else {
+            return segments
+        }
+        return segments.map {
+            $0.speaker == earliest ? SpeakerSegment(speaker: userName, start: $0.start, end: $0.end) : $0
+        }
+    }
+
     /// `Recording X.m4a` → its `Recording X.mic.m4a` / `Recording X.system.m4a` siblings.
     static func sourceTracks(for source: URL) -> [URL] {
         let base = source.deletingPathExtension()
@@ -1333,6 +1533,7 @@ final class AppState: ObservableObject {
     /// Display name for a project id (nil == the Unsorted bucket).
     func projectName(_ id: UUID?) -> String {
         guard let id else { return "Unsorted" }
-        return library.projects.first { $0.id == id }?.name ?? "Unsorted"
+        let path = library.projectPath(id)
+        return path.isEmpty ? "Unsorted" : path
     }
 }
