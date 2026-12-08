@@ -801,10 +801,14 @@ public sealed partial class MainWindow : Window
         RecordingWarningText.Text = "This can take a moment for a long meeting.";
         try
         {
-            var result = await recording.StopAndFinalizeAsync(_tools.FFmpeg);
+            // Ask about the speakers right away, while the recording is still being saved, so
+            // the question doesn't pop up minutes later. Unanswered → auto-detect.
+            var finalizing = recording.StopAndFinalizeAsync(_tools.FFmpeg);
+            var expectedSpeakers = await PromptForSpeakerCountAsync(
+                allowCancel: false, autoDetectAfter: SpeakerPromptTimeout, dismissWhenFaulted: finalizing);
+            var result = await finalizing;
             RecordingSource.Text = "Transcribing recording…";
             RecordingWarningText.Text = result.Warning ?? string.Empty;
-            var expectedSpeakers = await PromptForSpeakerCountAsync(allowCancel: false);
             await Vm.ImportAsync(
                 result.FinalPath,
                 _tools,
@@ -812,7 +816,7 @@ public sealed partial class MainWindow : Window
                 vocabulary: _settings.Vocabulary,
                 recordingWarning: result.Warning,
                 tracks: result.SourceTracks.Select(Path.GetFileName).OfType<string>().ToList(),
-                expectedSpeakers: expectedSpeakers ?? 2,
+                expectedSpeakers: expectedSpeakers ?? -1,
                 localSpeakerName: _settings.UserName, reduceSpeakerEcho: _settings.ReduceSpeakerEcho);
             Vm.SelectedItem = Vm.Items.FirstOrDefault();
             ItemsList.SelectedItem = Vm.SelectedItem;
@@ -1284,20 +1288,33 @@ public sealed partial class MainWindow : Window
         return await dialog.ShowAsync() == ContentDialogResult.Primary ? input.Text : null;
     }
 
-    private async Task<int?> PromptForSpeakerCountAsync(bool allowCancel = true)
+    private static readonly TimeSpan SpeakerPromptTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Asks how many people speak. With <paramref name="autoDetectAfter"/> the dialog counts down and
+    /// answers "auto-detect" by itself unless the user touches the selector first; a fault of
+    /// <paramref name="dismissWhenFaulted"/> closes it so the error isn't hidden behind the question.
+    /// Returns null only when the user cancels.
+    /// </summary>
+    private async Task<int?> PromptForSpeakerCountAsync(
+        bool allowCancel = true, TimeSpan? autoDetectAfter = null, Task? dismissWhenFaulted = null)
     {
-        var selector = new ComboBox { Header = "How many people are speaking?", SelectedIndex = 1 };
+        const int AutoDetect = -1;
+        var selector = new ComboBox { Header = "How many people are speaking?" };
         foreach (var option in new[]
         {
-            ("Auto-detect (experimental)", -1), ("2 speakers", 2), ("3 speakers", 3),
+            ("Auto-detect (experimental)", AutoDetect), ("2 speakers", 2), ("3 speakers", 3),
             ("4 speakers", 4), ("5 speakers", 5), ("6 speakers", 6),
         })
             selector.Items.Add(new ComboBoxItem { Content = option.Item1, Tag = option.Item2 });
+        // With a countdown the preselected option is what a timeout picks, so show auto-detect.
+        selector.SelectedIndex = autoDetectAfter is null ? 1 : 0;
         var explanation = new TextBlock
         {
             Text = "Choosing the count is more reliable for compressed meeting recordings.",
             TextWrapping = TextWrapping.Wrap,
         };
+        var countdown = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.7 };
         var content = new StackPanel { Spacing = 10 };
         content.Children.Add(explanation);
         content.Children.Add(selector);
@@ -1310,8 +1327,51 @@ public sealed partial class MainWindow : Window
             CloseButtonText = allowCancel ? "Cancel" : string.Empty,
             DefaultButton = ContentDialogButton.Primary,
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
-        return selector.SelectedItem is ComboBoxItem item && item.Tag is int count ? count : -1;
+
+        var timedOut = false;
+        var dismissed = false;
+        DispatcherTimer? timer = null;
+        if (autoDetectAfter is { } timeout)
+        {
+            var deadline = DateTime.UtcNow + timeout;
+            void UpdateCountdown()
+            {
+                var left = Math.Max(0, (int)Math.Ceiling((deadline - DateTime.UtcNow).TotalSeconds));
+                countdown.Text = $"Auto-detect will be used in {left} s if you don't choose.";
+                if (left > 0) return;
+                timer?.Stop();
+                timedOut = true;
+                dialog.Hide();
+            }
+            content.Children.Add(countdown);
+            timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            timer.Tick += (_, _) => UpdateCountdown();
+            // Any interaction with the selector means the user is choosing: stop the countdown.
+            void StopCountdown()
+            {
+                if (timer is null || !timer.IsEnabled) return;
+                timer.Stop();
+                content.Children.Remove(countdown);
+            }
+            selector.DropDownOpened += (_, _) => StopCountdown();
+            selector.SelectionChanged += (_, args) => { if (args.RemovedItems.Count > 0) StopCountdown(); };
+            UpdateCountdown();
+            timer.Start();
+        }
+        if (dismissWhenFaulted is not null)
+        {
+            _ = dismissWhenFaulted.ContinueWith(
+                _ => DispatcherQueue.TryEnqueue(() => { dismissed = true; dialog.Hide(); }),
+                CancellationToken.None, TaskContinuationOptions.NotOnRanToCompletion,
+                TaskScheduler.Default);
+        }
+
+        ContentDialogResult answer;
+        try { answer = await dialog.ShowAsync(); }
+        finally { timer?.Stop(); }
+        if (timedOut || dismissed) return AutoDetect;
+        if (answer != ContentDialogResult.Primary) return allowCancel ? null : AutoDetect;
+        return selector.SelectedItem is ComboBoxItem item && item.Tag is int count ? count : AutoDetect;
     }
 
     /// <summary>Unpackaged pickers/dialogs need the owning window handle.</summary>
